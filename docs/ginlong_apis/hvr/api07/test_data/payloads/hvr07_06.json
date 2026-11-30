@@ -1,7 +1,6 @@
 {
-  "action": "Add",
-  "owner": "HVR07-20261119-OWNER-A",
-  "productCode": "HVR07-20261119-FIN-A",
+  "owner": "HVR07-20261130-UPSERT-OWNER-A",
+  "productCode": "HVR07-20261130-UPSERT-FIN-A",
   "productName": "HVR07 成品产品",
   "specificationModel": "HVR07-FIN-MODEL",
   "unit": "台",

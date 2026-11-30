@@ -1,10 +1,9 @@
 {
-  "action": "Add",
-  "owner": "HVR07-20261119-OWNER-A",
-  "productCode": "HVR07-20261119-RETRY",
-  "productName": "HVR07 单位修正重试产品",
+  "owner": "HVR07-20261130-UPSERT-OWNER-A",
+  "productCode": "HVR07-20261130-UPSERT-RETRY",
+  "productName": "HVR07 单位建档后的 Upsert 更新",
   "specificationModel": "HVR07-RETRY-MODEL",
-  "unit": "台",
+  "unit": "HVR07-NO-SUCH-UOM",
   "productForm": "原材料",
-  "weight": 1.5
+  "weight": 2.5
 }

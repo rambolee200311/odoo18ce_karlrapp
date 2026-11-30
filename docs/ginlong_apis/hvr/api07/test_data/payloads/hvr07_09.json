@@ -1,7 +1,6 @@
 {
-  "action": "Edit",
-  "owner": "HVR07-20261119-OWNER-A",
-  "productCode": "HVR07-20261119-EDIT-REPEAT",
+  "owner": "HVR07-20261130-UPSERT-OWNER-A",
+  "productCode": "HVR07-20261130-UPSERT-EDIT-REPEAT",
   "productName": "HVR07 重复编辑基准产品",
   "specificationModel": "HVR07-REPEAT-MODEL",
   "unit": "台",

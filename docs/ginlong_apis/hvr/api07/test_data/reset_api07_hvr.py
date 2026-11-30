@@ -5,14 +5,14 @@ from pathlib import Path
 from odoo.exceptions import UserError
 
 
-RUN = "HVR07-20261119"
-OWNER_CODES = [RUN + "-OWNER-A", RUN + "-OWNER-B"]
+RUN = "HVR07-20261130-UPSERT"
+OWNER_CODES = [RUN + "-OWNER-A", RUN + "-OWNER-B", RUN + "-OWNER-AUTO"]
 PROJECT_NAME = RUN + " API07 HVR Project"
 UNIT_ALT = RUN + "-UNIT-ALT"
-TEST_LOGIN = "hvr_api07_manual"
+TEST_LOGIN = "hvr_api07_upsert_manual"
 TEST_USER_NAME = RUN + " API07 HVR 人工验收用户"
 DATA_DIR = Path.cwd() / "docs/ginlong_apis/hvr/api07/test_data"
-ENV_FILE = DATA_DIR / ".api07_hvr.env"
+ENV_FILE = DATA_DIR / ".api07_hvr_upsert.env"
 
 
 def _read_env(path):
@@ -26,7 +26,7 @@ def _read_env(path):
 
 
 def reset_api07_hvr():
-    """仅删除 HVR07-20261119 标记的数据，并在有关联风险时停止。"""
+    """仅删除 HVR07-20261130-UPSERT 标记的数据，并在有关联风险时停止。"""
     if not ENV_FILE.exists():
         raise UserError("未找到隐藏 Token 文件；为避免误删认证记录，请先确认测试数据状态")
     local_env = _read_env(ENV_FILE)

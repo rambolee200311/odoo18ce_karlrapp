@@ -9,15 +9,16 @@ from odoo.addons.ginlong_apis import services
 from odoo.tools import config
 
 
-RUN = "HVR07-20261119"
+RUN = "HVR07-20261130-UPSERT"
 OWNER_A = RUN + "-OWNER-A"
 OWNER_B = RUN + "-OWNER-B"
+OWNER_AUTO = RUN + "-OWNER-AUTO"
 UNIT_ALT = RUN + "-UNIT-ALT"
 PROJECT_NAME = RUN + " API07 HVR Project"
-TEST_LOGIN = "hvr_api07_manual"
+TEST_LOGIN = "hvr_api07_upsert_manual"
 TEST_USER_NAME = RUN + " API07 HVR 人工验收用户"
 DATA_DIR = Path.cwd() / "docs/ginlong_apis/hvr/api07/test_data"
-ENV_FILE = DATA_DIR / ".api07_hvr.env"
+ENV_FILE = DATA_DIR / ".api07_hvr_upsert.env"
 PRODUCT_CODES = [
     RUN + "-RAW-A", RUN + "-SEMI-A", RUN + "-FIN-A",
     RUN + "-EDIT-NAME", RUN + "-EDIT-REPEAT",
@@ -39,7 +40,7 @@ def _unique_or_create(model, domain, values, label):
 def _seed_product(api_user, owner_code, code, name, spec, unit, form, **optional):
     """通过现有 API07 业务服务建立仅供 Edit 场景使用的基准产品。"""
     payload = {
-        "action": "Add", "owner": owner_code, "productCode": code,
+        "owner": owner_code, "productCode": code,
         "productName": name, "specificationModel": spec,
         "unit": unit, "productForm": form,
     }
@@ -176,7 +177,8 @@ def prepare_api07_hvr():
 
     env.cr.commit()
     print("API07 HVR 前置数据及专用登录/API User 已通过 ORM 创建并提交。")
-    print("RUN=%s OWNER_A=%s OWNER_B=%s" % (RUN, OWNER_A, OWNER_B))
+    # OWNER_AUTO 故意不预建：HVR07-01 必须通过 API07 自身创建货主档案。
+    print("RUN=%s OWNER_A=%s OWNER_B=%s OWNER_AUTO=%s" % (RUN, OWNER_A, OWNER_B, OWNER_AUTO))
     print("LOGIN=%s USER_ID=%s" % (TEST_LOGIN, test_user.id))
     print("PROJECT_ID=%s API_USER_ID=%s NO_PROJECT_API_USER_ID=%s" % (
         project.id, api_user.id, no_project_api_user.id,

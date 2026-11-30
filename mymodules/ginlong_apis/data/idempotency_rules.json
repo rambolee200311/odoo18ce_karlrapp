@@ -66,7 +66,7 @@
       "persistent": true,
       "key_paths": ["owner", "productCode"],
       "action_path": "action",
-      "action_aliases": {"add": "add", "create": "add", "edit": "edit", "update": "edit", "upsert": "add"},
+      "action_aliases": {"add": "add", "create": "add", "edit": "edit", "update": "edit"},
       "default_strategy": "once",
       "actions": {"add": "once", "edit": "repeatable"}
     },

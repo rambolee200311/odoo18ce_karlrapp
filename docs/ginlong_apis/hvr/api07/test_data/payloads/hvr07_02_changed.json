@@ -1,8 +1,7 @@
 {
-  "action": "Add",
-  "owner": "HVR07-20261119-OWNER-A",
-  "productCode": "HVR07-20261119-RAW-A",
-  "productName": "HVR07 重复新增变更报文，不应覆盖原档案",
+  "owner": "HVR07-20261130-UPSERT-OWNER-AUTO",
+  "productCode": "HVR07-20261130-UPSERT-RAW-A",
+  "productName": "HVR07 Upsert 更新后的产品名称",
   "specificationModel": "HVR07-RAW-MODEL",
   "unit": "台",
   "productForm": "原材料",

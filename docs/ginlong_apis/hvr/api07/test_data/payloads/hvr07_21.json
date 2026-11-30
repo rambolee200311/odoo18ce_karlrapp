@@ -1,7 +1,6 @@
 {
-  "action": "Add",
-  "owner": "HVR07-20261119-OWNER-A",
-  "productCode": "HVR07-20261119-INVALID-TOKEN",
+  "owner": "HVR07-20261130-UPSERT-OWNER-A",
+  "productCode": "HVR07-20261130-UPSERT-INVALID-TOKEN",
   "productName": "HVR07 无效 Token 探针",
   "specificationModel": "HVR07-INVALID-TOKEN-MODEL",
   "unit": "台",

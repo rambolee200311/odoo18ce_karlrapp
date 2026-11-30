@@ -4,7 +4,7 @@
     "worksheet": "海外WMS与第三方系统的接口与处理逻辑",
     "request_mandatory_column": "O",
     "response_mandatory_column": "V",
-    "action_rules": "API01/03/05/07 使用当前已提供的 Action 矩阵；明细 Delete 不要求携带。",
+    "action_rules": "API01/03/05 使用当前已提供的 Action 矩阵；API07 为 actionless Upsert；明细 Delete 不要求携带。",
     "type_column": "Q",
     "length_column": "R",
     "date_format": "yyyy-MM-dd HH:mm:ss（按 V3.2 示例及 Odoo DateTime 字符串）"
@@ -1554,13 +1554,6 @@
       "request": {
         "fields": [
           {
-            "name": "action",
-            "required": true,
-            "type": "string",
-            "contract_source": "已提供的 Ginlong 接口矩阵及现有 API07 Add/Edit 动作映射；V3.2 字段表未列出。",
-            "q_type": null
-          },
-          {
             "name": "owner",
             "required": true,
             "source": {
@@ -1721,12 +1714,7 @@
             "q_type": "DECIMAL"
           }
         ],
-        "collections": [],
-        "action_aliases": {
-          "add": "add",
-          "edit": "edit",
-          "update": "edit"
-        }
+        "collections": []
       },
       "response": {
         "fields": [
@@ -1768,10 +1756,6 @@
           }
         ],
         "collections": []
-      },
-      "action_aliases": {
-        "add": "add",
-        "edit": "edit"
       }
     },
     "API08": {

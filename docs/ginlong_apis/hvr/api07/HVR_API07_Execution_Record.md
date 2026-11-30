@@ -1,6 +1,18 @@
 # API07 产品档案 HVR 人工执行记录
 
-> **HVR 状态：Frozen / Closed。** 项目负责人于 2026-11-21 批准关闭本轮 API07 人工验收。
+> **历史轮次：Frozen / Closed。** 项目负责人于 2026-11-21 批准关闭旧 Action 契约下的 API07 人工验收。
+>
+> **当前 actionless Upsert 轮次：NOT RUN。** 2026-11-30 更新的请求不含 `action`，依 `(owner, productCode)` 自动创建或更新。下方既有 PASS、响应和 ORM 证据只属于旧轮次，不证明当前 Upsert 人工验收通过。新轮次证据追加到本节，不覆盖历史记录。
+
+## 当前 Upsert 轮次记录
+
+| 项目 | 记录 |
+|---|---|
+| 运行标识 | `HVR07-20261130-UPSERT` |
+| Payload | `test_data/payloads/hvr07_01.json` 至 `hvr07_22.json`，均不含 `action` |
+| 自动化/文档准备 | 已更新请求生成器、curl、HVR 计划与用例；不代表人工执行 |
+| 人工状态 | HVR07-01–22：NOT RUN |
+| 证据位置 | 待人工执行后填写 |
 
 ## 执行信息
 

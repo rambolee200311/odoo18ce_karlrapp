@@ -364,18 +364,46 @@ def _resolve_ginlong_owner(env, owner_code, create=False):
         raise
 
 
-def ensure_api07_add_is_new(env, api_user, payload):
-    """拒绝已存在货主与产品编码组合上的重复 API07 Add。
+def api07_operation_type(env, api_user, payload):
+    """按有效的 owner + productCode 组合决定本次 API07 的 Add 或 Edit。
 
     参数：
         env: 当前 Odoo Environment。
         api_user: 已认证且关联 WMS 项目的 API 用户。
-        payload: 已通过字段校验且 Action 已规范化的 API07 请求。
+        payload: 已通过字段校验的 API07 请求。
 
     返回：
-        Add 对应组合不存在时返回 None；重复 Add 时抛出统一错误组件生成的 GinlongAPIError。
+        当前有效变体存在时返回 ``Edit``；不存在时返回 ``Add``。
 
-    此检查只把 active 变体视为有效对象；归档变体由 API07 Add 流程恢复原记录。
+    归档变体不占用有效业务键，按既有规则走 Add 分支并恢复同一变体。
+    """
+    _project(api_user)
+    owner_code = payload["owner"]
+    product_code = payload["productCode"]
+    active_matches = env["product.product"].sudo().search([
+        ("ginlong_owner_code", "=", owner_code),
+        ("ginlong_product_code", "=", product_code),
+    ], limit=2)
+    if len(active_matches) > 1:
+        raise ValidationError(
+            "API07 owner/product key %s/%s resolves to multiple active variants"
+            % (owner_code, product_code)
+        )
+    return "Edit" if active_matches else "Add"
+
+
+def ensure_api07_add_is_new(env, api_user, payload):
+    """保护并发首次创建不生成两个有效变体。
+
+    参数：
+        env: 当前 Odoo Environment。
+        api_user: 已认证且关联 WMS 项目的 API 用户。
+        payload: 已通过字段校验且包含内部 Action 的 API07 请求。
+
+    返回：
+        Add 对应组合尚不存在时返回 None；并发竞争时由统一错误机制报告唯一键冲突。
+
+    普通重复请求在入口处已按当前有效记录解析为 Edit，因此不会被该创建保护拒绝。
     """
     _project(api_user)
     internal_action, _external_action = _inbound_action("API07", payload)
@@ -384,17 +412,12 @@ def ensure_api07_add_is_new(env, api_user, payload):
 
     owner_code = payload["owner"]
     product_code = payload["productCode"]
-    existing = env["product.product"].sudo().with_context(active_test=False).search([
+    existing = env["product.product"].sudo().search([
         ("ginlong_owner_code", "=", owner_code),
         ("ginlong_product_code", "=", product_code),
-        ("active", "=", True),
     ], limit=1)
     if existing:
-        raise make_error(
-            "IDM07",
-            owner=owner_code,
-            productCode=product_code,
-        )
+        raise make_error("IDM07", owner=owner_code, productCode=product_code)
 
 
 def _ensure_order_add_is_new(env, api_code, payload):
@@ -460,9 +483,10 @@ def _find_active_order_for_delete(env, api_code, project, payload):
 
 
 def lifecycle_event_key(env, api_user, api_code, payload):
-    """提供当前入站业务周期的事件键，并先按适配器规则拒绝有效 Add。
+    """提供入站业务周期事件键，并执行对应业务对象的生命周期检查。
 
     通用幂等器只保存此不透明键；订单模型、状态及 project 范围均由本业务适配器解析。
+    API07 的一般重复请求已先归类为 Edit；这里的 Add 检查只保护并发首次创建。
     """
     project = _project(api_user)
     action, _external_action = _inbound_action(api_code, payload)
@@ -831,7 +855,7 @@ def api05(env, api_user, payload):
 
 
 def api07(env, api_user, payload):
-    """创建或更新共享产品模板，并维护指定货主的 Odoo 原生产品变体。
+    """按 owner + productCode 对产品档案执行 Upsert。
 
     参数：
         env: 当前 Odoo Environment。
@@ -841,11 +865,14 @@ def api07(env, api_user, payload):
     返回：
         所属产品变体 ID 和原始 Ginlong productCode。
 
-    决策：
-        Add 为新货主复用共享模板时要求共享字段一致；Edit 只接受已有货主产品并更新共享字段。
-        `productForm` 是不可跨同码产品变化的模板属性，冲突时在任何写入前拒绝。
+    业务规则：
+        新的有效组合创建产品，已存在的有效组合更新产品；归档组合按既有 Add 规则恢复。
+        同码跨货主仍校验模板共享属性，productForm 冲突时在任何写入前拒绝。
     """
-    # 服务可被 HTTP 之外的调用方直接使用，因此在业务入口再次防止 Add 覆盖已有产品。
+    # 外部 action 已废弃；即使旧报文仍带 action，也只按业务键当前状态决定操作。
+    payload = dict(payload)
+    payload.pop("action", None)
+    payload["action"] = api07_operation_type(env, api_user, payload)
     ensure_api07_add_is_new(env, api_user, payload)
     internal_action, _external_action = _inbound_action("API07", payload)
     owner_code = payload["owner"]
@@ -855,6 +882,9 @@ def api07(env, api_user, payload):
     if product_form not in tracking_by_form:
         # 对外明确列出已确认的产品形态枚举，便于调用方直接修正报文。
         raise make_error("BUS06", productForm=product_form)
+
+    # API07 是货主档案的来源之一；在完成字段和 productForm 校验后按编码复用或创建联系人。
+    _resolve_ginlong_owner(env, owner_code, create=True)
 
     units = env["uom.uom"].sudo().search([("name", "=", payload["unit"])], limit=2)
     if len(units) > 1:
@@ -912,10 +942,6 @@ def api07(env, api_user, payload):
     ], limit=2)
     if len(owner_products) > 1:
         raise ValidationError("Owner/product key %s/%s is ambiguous in the existing WMS product data" % (owner_code, code))
-    if internal_action == "UPDATE" and not owner_products:
-        # Edit 只能修改已有业务档案；缺少目标时不得悄悄创建出一个看似成功的新产品。
-        raise make_error("BUS03", owner=owner_code, productCode=code)
-
     internal_code = ginlong_internal_code(owner_code, code)
     code_collisions = product_model.search([("default_code", "=", internal_code)])
     if code_collisions and any(

@@ -958,26 +958,26 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(task.state, "cancel")
 
     def test_api07_creates_and_updates_native_product(self):
-        """验证 API07 在 Odoo 原生产品模板和变体上创建及更新档案。"""
+        """验证 actionless API07 按 owner + productCode 创建或更新原生产品档案。"""
         unit = self.env.ref("uom.product_uom_unit")
+        owner2_code = "OWNER-02-%s" % uuid.uuid4().hex[:10]
         payload = {
-            "action": "Add", "owner": "OWNER-01", "productCode": "GINLONG-API07-001",
+            "owner": "OWNER-01", "productCode": "GINLONG-API07-001",
             "productName": "Ginlong API07 product", "specificationModel": "MODEL-07",
             "unit": unit.name, "productForm": "成品", "power": "5kW",
             "nationalStandard": "STD-7", "certificationModel": "CERT-7",
             "weight": 7.5, "length": 400, "width": 300, "height": 200,
         }
-        missing_edit = dict(payload, action="Edit", productCode="GINLONG-API07-MISSING")
-        with self.assertRaises(ginlong_errors.GinlongAPIError) as missing_edit_error:
-            services.api07(self.env, self.api_user, missing_edit)
-        self.assertEqual(missing_edit_error.exception.error_code, "BUS03")
-        self.assertFalse(self.env["product.product"].sudo().search([
+        new_key = dict(payload, productCode="GINLONG-API07-MISSING")
+        new_key_result = services.api07(self.env, self.api_user, new_key)
+        self.assertTrue(self.env["product.product"].sudo().search([
             ("ginlong_owner_code", "=", "OWNER-01"),
             ("ginlong_product_code", "=", "GINLONG-API07-MISSING"),
         ]))
+        self.assertEqual(new_key_result["data"]["productCode"], "GINLONG-API07-MISSING")
 
         missing_unit_payload = dict(
-            payload, action="Add", productCode="GINLONG-API07-MISSING-UNIT",
+            payload, productCode="GINLONG-API07-MISSING-UNIT",
             unit="GINLONG-NO-SUCH-UOM",
         )
         missing_unit_result = services.api07(self.env, self.api_user, missing_unit_payload)
@@ -1010,7 +1010,7 @@ class TestGinlongAPI(TransactionCase):
             },
         ])
         ambiguous_unit_payload = dict(
-            payload, action="Add", productCode="GINLONG-API07-AMBIGUOUS-UNIT",
+            payload, productCode="GINLONG-API07-AMBIGUOUS-UNIT",
             unit=duplicate_unit_name,
         )
         with self.assertRaises(ginlong_errors.GinlongAPIError) as ambiguous_unit_error:
@@ -1047,26 +1047,22 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(template.ginlong_width, 300)
         self.assertEqual(template.ginlong_height, 200)
 
-        # 重复 Add 不论内容是否改变都应失败，且不能覆盖第一次创建的共享产品档案。
-        with self.assertRaises(ginlong_errors.GinlongAPIError) as duplicate_error:
-            services.api07(self.env, self.api_user, payload)
-        self.assertEqual(duplicate_error.exception.error_code, "IDM07")
-        self.assertEqual(
-            duplicate_error.exception.exception_info,
-            "IDM07: 重复新增，冲突键(owner, productCode)",
-        )
-        changed_add = dict(payload, action="Add", productName="Must not overwrite", weight=99)
-        with self.assertRaises(ginlong_errors.GinlongAPIError) as changed_duplicate_error:
-            services.api07(self.env, self.api_user, changed_add)
-        self.assertEqual(changed_duplicate_error.exception.error_code, "IDM07")
+        # Upsert 重复提交必须复用原变体；相同内容不新增记录，变更内容更新原模板。
+        repeated_same = services.api07(self.env, self.api_user, payload)
+        self.assertEqual(repeated_same["data"]["id"], product.id)
         self.assertEqual(template.name, "Ginlong API07 product")
-        self.assertEqual(template.ginlong_weight, 7.5)
+        changed_payload = dict(payload, productName="Ginlong API07 changed product", weight=99)
+        changed_result = services.api07(self.env, self.api_user, changed_payload)
+        self.assertEqual(changed_result["data"]["id"], product.id)
+        self.assertEqual(template.name, "Ginlong API07 changed product")
+        self.assertEqual(template.ginlong_weight, 99)
 
-        # Edit 必须更新原有模板/变体；同一 owner 重复发送相同 Edit 仍可再次执行。
+        # 即使旧调用方仍携带 action，也不能覆盖系统根据业务键判断出的操作类型。
         edit_payload = dict(
-            payload, action="Edit", productName="Ginlong API07 updated product",
+            payload, productName="Ginlong API07 updated product",
             specificationModel="MODEL-07-UPDATED", power="6kW", weight=8.5,
         )
+        edit_payload["action"] = "Add"
         updated = services.api07(self.env, self.api_user, edit_payload)
         self.assertEqual(updated["data"]["id"], product.id)
         repeated_edit = services.api07(self.env, self.api_user, edit_payload)
@@ -1076,20 +1072,21 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(template.ginlong_power, "6kW")
         self.assertEqual(template.ginlong_weight, 8.5)
 
-        other_owner_payload = dict(edit_payload, owner="OWNER-02", action="Add")
+        other_owner_payload = dict(edit_payload, owner=owner2_code)
+        other_owner_payload.pop("action")
         other_created = services.api07(self.env, self.api_user, other_owner_payload)
         other_product = self.env["product.product"].browse(other_created["data"]["id"])
         self.assertNotEqual(other_product, product)
         self.assertEqual(other_product.product_tmpl_id, template)
         self.assertEqual(other_product.ginlong_product_code, product.ginlong_product_code)
-        self.assertEqual(other_product.default_code, ginlong_internal_code("OWNER-02", "GINLONG-API07-001"))
+        self.assertEqual(other_product.default_code, ginlong_internal_code(owner2_code, "GINLONG-API07-001"))
         self.assertNotEqual(other_product.default_code, product.default_code)
-        self.assertEqual(other_product.ginlong_owner_code, "OWNER-02")
+        self.assertEqual(other_product.ginlong_owner_code, owner2_code)
         self.assertEqual(len(template.product_variant_ids), 2)
-        self.assertEqual(set(template.attribute_line_ids.mapped("value_ids.name")), {"OWNER-01", "OWNER-02"})
+        self.assertEqual(set(template.attribute_line_ids.mapped("value_ids.name")), {"OWNER-01", owner2_code})
 
         other_owner_payload.update({
-            "action": "Edit", "productName": "Owner 2 product updated",
+            "productName": "Owner 2 product updated",
             "specificationModel": "OWNER-2-UPDATED-MODEL",
         })
         owner2_updated = services.api07(self.env, self.api_user, other_owner_payload)
@@ -1098,9 +1095,9 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(template.ginlong_specification_model, "OWNER-2-UPDATED-MODEL")
         self.assertEqual(product.name, template.name)
         self.assertEqual(other_product.name, template.name)
-        self.assertEqual(other_product.ginlong_owner_code, "OWNER-02")
+        self.assertEqual(other_product.ginlong_owner_code, owner2_code)
 
-        conflicting_form = dict(other_owner_payload, action="Edit", productForm="原材料")
+        conflicting_form = dict(other_owner_payload, productForm="原材料")
         with self.assertRaises(ginlong_errors.GinlongAPIError) as form_conflict:
             services.api07(self.env, self.api_user, conflicting_form)
         self.assertEqual(form_conflict.exception.error_code, "BUS02")
@@ -1124,10 +1121,11 @@ class TestGinlongAPI(TransactionCase):
             ("ginlong_product_code", "=", "GINLONG-API07-INVALID-FORM"),
         ]))
 
-        owner2 = self.env["res.partner"].create({
-            "name": "Ginlong API test owner 2", "is_company": True,
-            "ginlong_owner_code": "OWNER-02",
-        })
+        # API07 Upsert 已按 owner 编码自动创建联系人，此处复用并断言该档案唯一。
+        owner2 = self.env["res.partner"].search([
+            ("ginlong_owner_code", "=", owner2_code),
+        ])
+        self.assertEqual(len(owner2), 1)
         project2 = self.env["project.project"].create({
             "name": "Ginlong API test project 2", "owner": owner2.id,
             "category": self.env.ref("product.product_category_all").id,
@@ -1139,10 +1137,10 @@ class TestGinlongAPI(TransactionCase):
         project2.owner.ginlong_owner_code = False
         with self.assertRaisesRegex(ValueError, "ambiguous"):
             _resolve_product(self.env, product.ginlong_product_code, project2)
-        project2.owner.ginlong_owner_code = "OWNER-02"
+        project2.owner.ginlong_owner_code = owner2_code
 
         api01_payload = self._api01("GINLONG-IN-OWNER-02")
-        api01_payload["owner"] = "OWNER-02"
+        api01_payload["owner"] = owner2_code
         api01_payload["details"][0]["productCode"] = product.ginlong_product_code
         for serial_row in api01_payload["snList"]:
             serial_row["productCode"] = product.ginlong_product_code
@@ -1155,18 +1153,18 @@ class TestGinlongAPI(TransactionCase):
         )
 
         api03_payload = self._api03("GINLONG-OUT-OWNER-02")
-        api03_payload["owner"] = "OWNER-02"
+        api03_payload["owner"] = owner2_code
         api03_payload["details"][0]["productCode"] = product.ginlong_product_code
         outbound_result = services.api03(self.env, self.api_user, api03_payload)
         outbound = self.env["world.depot.outbound.order"].browse(outbound_result["data"]["id"])
         self.assertEqual(outbound.ginlong_owner_id, owner2)
         self.assertEqual(outbound.outbound_order_product_ids[0].product_id, other_product)
 
-    def test_api07_orphaned_success_record_does_not_block_new_product_lifecycle(self):
-        """验证遗留成功幂等记录不阻止当前无有效产品时开启新生命周期。"""
+    def test_api07_upsert_does_not_replay_orphaned_success_record(self):
+        """验证旧 Add 幂等成功不被重放，新 Upsert 仍创建后更新业务产品。"""
         product_code = "GINLONG-API07-ORPHAN-%s" % uuid.uuid4().hex
         payload = {
-            "action": "Add", "owner": "OWNER-01", "productCode": product_code,
+            "owner": "OWNER-01", "productCode": product_code,
             "productName": "Original orphan product", "specificationModel": "ORPHAN-MODEL",
             "unit": self.env.ref("uom.product_uom_unit").name, "productForm": "原材料",
         }
@@ -1175,19 +1173,22 @@ class TestGinlongAPI(TransactionCase):
             "operationTime": "2000-01-01 00:00:00",
             "data": {"id": 999, "productCode": product_code},
         }
+        historical_add_payload = dict(payload, action="Add")
         idempotency.execute(
-            self.env, "API07", payload, lambda: dict(stale_result), direction="inbound",
+            self.env, "API07", historical_add_payload, lambda: dict(stale_result), direction="inbound",
         )
-        self.assertTrue(idempotency.has_successful_once_for_business_key(self.env, "API07", payload))
+        self.assertTrue(idempotency.has_successful_once_for_business_key(
+            self.env, "API07", historical_add_payload,
+        ))
 
         result = idempotency.execute(
-            self.env, "API07", payload,
+            self.env, "API07", historical_add_payload,
             lambda: services.api07(self.env, self.api_user, payload),
             direction="inbound",
             lifecycle_resolver=lambda current_env: services.lifecycle_event_key(
                 current_env,
                 current_env["world.depot.api.user"].sudo().browse(self.api_user.id),
-                "API07", payload,
+                "API07", historical_add_payload,
             ),
         )
         self.assertTrue(result["success"])
@@ -1198,17 +1199,13 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(len(product), 1)
         self.assertNotEqual(product.id, stale_result["data"]["id"])
 
-        for duplicate_payload in (
-            payload,
-            dict(payload, productName="Changed payload must not create"),
-        ):
-            with self.assertRaises(ginlong_errors.GinlongAPIError) as duplicate:
-                services.api07(self.env, self.api_user, duplicate_payload)
-            self.assertEqual(duplicate.exception.error_code, "IDM07")
-            self.assertEqual(
-                duplicate.exception.exception_info,
-                "IDM07: 重复新增，冲突键(owner, productCode)",
-            )
+        same_retry = services.api07(self.env, self.api_user, payload)
+        changed_retry = services.api07(
+            self.env, self.api_user, dict(payload, productName="Updated after orphaned success"),
+        )
+        self.assertEqual(same_retry["data"]["id"], product.id)
+        self.assertEqual(changed_retry["data"]["id"], product.id)
+        self.assertEqual(product.name, "Updated after orphaned success")
 
         self.assertTrue(product.exists())
         row = self.env["ginlong.api.idempotency"].sudo().search([
@@ -3962,7 +3959,6 @@ class TestGinlongAPI(TransactionCase):
         """验证 V3.2 可选 Decimal 与嵌套 Decimal 空值处理和错误路径。"""
         for marker, value in (("missing", None), ("null", None), ("empty", "")):
             payload = {
-                "action": "Add",
                 "owner": "OWNER-01",
                 "productCode": "P-OPTIONAL-01",
                 "productName": "可选重量产品",
@@ -3980,7 +3976,6 @@ class TestGinlongAPI(TransactionCase):
 
         for value in (0, 0.25, "1.250000"):
             payload = {
-                "action": "Add",
                 "owner": "OWNER-01",
                 "productCode": "P-OPTIONAL-02",
                 "productName": "可选重量产品",
@@ -3995,7 +3990,6 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(payload, original)
 
         invalid_payload = {
-            "action": "Add",
             "owner": "OWNER-01",
             "productCode": "P-OPTIONAL-03",
             "productName": "可选重量产品",
@@ -4675,16 +4669,15 @@ class TestGinlongAPI(TransactionCase):
         ]))
 
         product_payload = {
-            "action": "Add", "owner": "OWNER-01",
+            "owner": "OWNER-01",
             "productCode": self.product.ginlong_product_code,
             "productName": self.product.name,
             "specificationModel": self.product.product_tmpl_id.ginlong_specification_model,
             "unit": self.product.product_tmpl_id.ginlong_unit,
             "productForm": self.product.product_tmpl_id.ginlong_product_form,
         }
-        with self.assertRaises(ginlong_errors.GinlongAPIError) as product_cross_project_conflict:
-            services.api07(self.env, second_api_user, product_payload)
-        self.assertEqual(product_cross_project_conflict.exception.error_code, "IDM07")
+        cross_project_upsert = services.api07(self.env, second_api_user, product_payload)
+        self.assertEqual(cross_project_upsert["data"]["id"], self.product.id)
 
         old_order.write({"state": "cancel"})
         self.assertFalse(old_order.ginlong_effective_reference)
@@ -4727,7 +4720,7 @@ class TestGinlongAPI(TransactionCase):
                 ))
 
         restore_payload = {
-            "action": "Add", "owner": "OWNER-01",
+            "owner": "OWNER-01",
             "productCode": "GINLONG-ARCHIVE-%s" % marker,
             "productName": "Ginlong archived product %s" % marker,
             "specificationModel": "ARCHIVE-MODEL",
@@ -4752,9 +4745,10 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(restored_with_changes["data"]["id"], original_id)
         self.assertTrue(archived_product.active)
         self.assertEqual(archived_product.ginlong_weight, 0)
-        with self.assertRaises(ginlong_errors.GinlongAPIError) as active_product_conflict:
-            services.api07(self.env, self.api_user, changed_restore_payload)
-        self.assertEqual(active_product_conflict.exception.error_code, "IDM07")
+        # Upsert 模式下，活动变体再次到达时应更新并复用原记录，而非按旧 Add 规则拒绝。
+        active_upsert = services.api07(self.env, self.api_user, changed_restore_payload)
+        self.assertEqual(active_upsert["data"]["id"], original_id)
+        self.assertTrue(archived_product.active)
 
         duplicate_variant = services.api07(self.env, self.api_user, dict(
             restore_payload,
@@ -5199,7 +5193,10 @@ class TestGinlongHttpAPI(HttpCase):
         logs = self.env["world.depot.api.log"].sudo().search([
             ("request_data", "ilike", marker),
         ], order="id")
-        return logs.read(["code", "msg", "exception_details", "response_data", "status", "success"])
+        return logs.read([
+            "code", "msg", "exception_details", "response_data", "status", "success",
+            "ginlong_operation_type",
+        ])
 
     def _assert_sn_business_rejection(self, response, marker, expected_message):
         """断言 SN 业务错误使用 Ginlong 响应并留下完整日志诊断。"""
@@ -6524,18 +6521,18 @@ class TestGinlongHttpAPI(HttpCase):
             ("api_code", "=", "API05"), ("business_key", "=", count_order_no), ("action", "=", "del"),
         ]), 3)
 
-    def test_http_api07_add_duplicate_rejection_and_repeatable_edit(self):
-        """真实 HTTP 验证 API07 重复 Add 拒绝、Edit 可重复执行和跨货主新增。"""
+    def test_http_api07_actionless_upsert_validation_and_operation_logging(self):
+        """真实 HTTP 验证 actionless Upsert、校验、货主隔离及 Add/Edit 日志。"""
         marker = self.http_test_marker
         payload = {
-            "action": "Add", "owner": self.http_owner.ginlong_owner_code,
+            "owner": self.http_owner.ginlong_owner_code,
             # 使用 setUpClass 已通过 ORM 建立并提交的档案，确保独立 HTTP 请求可见。
             "productCode": self.http_product.ginlong_product_code,
             "productName": self.http_product.name,
             "specificationModel": self.http_product.product_tmpl_id.ginlong_specification_model,
             "unit": self.http_product.product_tmpl_id.ginlong_unit,
             "productForm": self.http_product.product_tmpl_id.ginlong_product_form,
-            # Add 重复预检查会在业务更新前拒绝；该可选文本字段仅用于隔离本测试日志。
+            # 该可选文本字段用于隔离本测试日志。
             "certificationModel": marker,
         }
         protocol_fields = {"returnStatus", "exceptionInfo", "operationTime"}
@@ -6629,25 +6626,21 @@ class TestGinlongHttpAPI(HttpCase):
             ("api_code", "=", "API07"), ("business_key", "ilike", marker + "-MULTI-TYPE"),
         ]))
 
-        duplicate_response = self._post("/api/ginlong/TPL_Product_Master", payload)
-        changed_add = dict(payload, productName=marker + " changed duplicate", weight=99)
-        changed_duplicate_response = self._post("/api/ginlong/TPL_Product_Master", changed_add)
-        duplicate = json.loads(duplicate_response.text)
-        changed_duplicate = json.loads(changed_duplicate_response.text)
-        self.assertEqual(duplicate_response.status_code, 200)
-        self.assertEqual(changed_duplicate_response.status_code, 200)
-        self.assertEqual(set(duplicate), protocol_fields)
-        self.assertEqual(set(changed_duplicate), protocol_fields)
-        for rejected in (duplicate, changed_duplicate):
-            self.assertEqual(rejected["returnStatus"], "N")
-            self.assertEqual(
-                rejected["exceptionInfo"], "IDM07: 重复新增，冲突键(owner, productCode)",
-            )
+        # 不带 Action 的重复报文仍成功处理，不增加 owner/product；内容改变时更新原产品。
+        same_retry = self._post("/api/ginlong/TPL_Product_Master", payload)
+        changed_payload = dict(payload, productName=marker + " changed product", weight=99)
+        changed_retry = self._post("/api/ginlong/TPL_Product_Master", changed_payload)
+        for response in (same_retry, changed_retry):
+            body = json.loads(response.text)
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(set(body), protocol_fields)
+            self.assertEqual(body["returnStatus"], "Y")
         self.env.invalidate_all()
-        self.assertEqual(self.http_product.product_tmpl_id.name, original_name)
+        self.assertEqual(self.http_product.product_tmpl_id.name, marker + " changed product")
+        self.assertEqual(self.http_product.product_tmpl_id.ginlong_weight, 99)
 
         edit = dict(
-            payload, action="Edit", productName=marker + " edited product",
+            payload, productName=marker + " edited product",
             specificationModel="HTTP-EDITED-MODEL-" + self.http_suffix,
         )
         edit.pop("certificationModel")
@@ -6671,7 +6664,6 @@ class TestGinlongHttpAPI(HttpCase):
             # 用本测试唯一标记作为第二货主编码，便于测试清理器按原始请求体删除日志。
             owner=marker + "-OWNER-B",
             productName=self.http_product.name,
-            action="Add",
         )
         second_owner_response = self._post("/api/ginlong/TPL_Product_Master", second_owner_add)
         second_owner_body = json.loads(second_owner_response.text)
@@ -6686,7 +6678,7 @@ class TestGinlongHttpAPI(HttpCase):
         conflicting_form = "成品" if original_form != "成品" else "原材料"
         form_conflict_response = self._post(
             "/api/ginlong/TPL_Product_Master",
-            dict(second_owner_add, action="Edit", productForm=conflicting_form),
+            dict(second_owner_add, productForm=conflicting_form),
         )
         form_conflict_body = json.loads(form_conflict_response.text)
         self.assertEqual(form_conflict_response.status_code, 200)
@@ -6700,19 +6692,18 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(template.ginlong_product_form, original_form)
         self.assertEqual(template.tracking, original_tracking)
 
-        missing_edit_code = marker + "-MISSING-EDIT"
-        missing_edit = dict(edit, action="Edit", productCode=missing_edit_code)
-        missing_edit_response = self._post("/api/ginlong/TPL_Product_Master", missing_edit)
-        missing_edit_body = json.loads(missing_edit_response.text)
-        self.assertEqual(missing_edit_response.status_code, 200)
-        self.assertEqual(set(missing_edit_body), protocol_fields)
-        self.assertEqual(missing_edit_body["returnStatus"], "N")
-        self.assertEqual(missing_edit_body["exceptionInfo"], "BUS03: API07 Edit目标产品不存在")
+        new_key_code = marker + "-NEW-KEY"
+        new_key_payload = dict(edit, productCode=new_key_code, productName=marker + " new key")
+        new_key_response = self._post("/api/ginlong/TPL_Product_Master", new_key_payload)
+        new_key_body = json.loads(new_key_response.text)
+        self.assertEqual(new_key_response.status_code, 200)
+        self.assertEqual(set(new_key_body), protocol_fields)
+        self.assertEqual(new_key_body["returnStatus"], "Y")
         self.env.invalidate_all()
-        self.assertFalse(self.env["product.product"].sudo().search([
+        self.assertEqual(self.env["product.product"].sudo().search_count([
             ("ginlong_owner_code", "=", self.http_owner.ginlong_owner_code),
-            ("ginlong_product_code", "=", missing_edit_code),
-        ]))
+            ("ginlong_product_code", "=", new_key_code),
+        ]), 1)
 
         invalid_product_code = marker + "-INVALID-FORM"
         invalid_form = dict(payload, productCode=invalid_product_code, productForm="包装物")
@@ -6780,14 +6771,18 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertTrue(invalid_auth_body["exceptionInfo"].startswith("AUTH01: "))
 
         logs = self._committed_api_logs(marker)
-        duplicate_logs = [log for log in logs if log["code"] == "IDM07"]
-        self.assertEqual(len(duplicate_logs), 2)
-        for log in duplicate_logs:
-            self.assertEqual(log["msg"], "重复新增，冲突键(owner, productCode)")
-            self.assertIn(payload["owner"], log["exception_details"])
-            self.assertIn(payload["productCode"], log["exception_details"])
-            self.assertNotIn("Traceback", log["exception_details"] or "")
-            self.assertEqual(set(json.loads(log["response_data"])), protocol_fields)
+        self.assertFalse([log for log in logs if log["code"] == "IDM07"])
+        operation_logs = self.env["world.depot.api.log"].sudo().search([
+            ("request_data", "ilike", self.http_owner.ginlong_owner_code),
+            ("request_data", "ilike", self.http_product.ginlong_product_code),
+            ("ginlong_operation_type", "!=", False),
+        ])
+        self.assertTrue(operation_logs)
+        self.assertEqual(set(operation_logs.mapped("ginlong_operation_type")), {"Edit"})
+        owner_b_logs = self.env["world.depot.api.log"].sudo().search([
+            ("request_data", "ilike", marker + "-OWNER-B"),
+        ])
+        self.assertTrue(owner_b_logs.filtered(lambda log: log.ginlong_operation_type == "Add"))
         self.assertTrue(any(log["code"] == "AUTH01" for log in logs))
         required_logs = [log for log in logs if log["code"] == "REQ01"]
         self.assertEqual(len(required_logs), 3)
@@ -6814,32 +6809,31 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(conflict_logs[0]["msg"], "同productCode的productForm必须一致")
         self.assertIn("ginlong_product_form, tracking", conflict_logs[0]["exception_details"])
         self.assertEqual(set(json.loads(conflict_logs[0]["response_data"])), protocol_fields)
-        missing_edit_logs = [log for log in logs if log["code"] == "BUS03"]
-        self.assertEqual(len(missing_edit_logs), 1)
-        self.assertEqual(missing_edit_logs[0]["msg"], "API07 Edit目标产品不存在")
-        self.assertIn(missing_edit_code, missing_edit_logs[0]["exception_details"])
+        self.assertFalse([log for log in logs if log["code"] == "BUS03"])
         product_form_logs = [log for log in logs if log["code"] == "BUS06"]
         self.assertEqual(len(product_form_logs), 1)
         self.assertEqual(product_form_logs[0]["msg"], "productForm仅支持原材料/半成品/成品")
         self.assertIn("包装物", product_form_logs[0]["exception_details"])
         self.assertEqual(set(json.loads(product_form_logs[0]["response_data"])), protocol_fields)
 
-    def test_http_api07_first_add_commits_product_and_idempotency_before_duplicate_conflict(self):
-        """验证首次 HTTP Add 落库并记录幂等结果，随后相同或变更 Add 均返回 IDM07。"""
+    def test_http_api07_actionless_upsert_creates_reuses_owner_and_logs_operation(self):
+        """通过真实 HTTP 验证货主自动创建、产品 Upsert 和 Add/Edit 日志类型。"""
         marker = self.http_test_marker
-        owner_code = self.http_owner.ginlong_owner_code
-        product_code = "HTTP-ADD-%s" % self.http_suffix
+        owner_code = marker + "-OWNER-A"
+        product_code = marker + "-PRODUCT"
         payload = {
-            "action": "Add",
             "owner": owner_code,
             "productCode": product_code,
-            "productName": marker + " fresh API07 product",
-            "specificationModel": "HTTP-ADD-MODEL",
+            "productName": marker + " first product name",
+            "specificationModel": "HTTP-UPSERT-MODEL",
             "unit": self.env.ref("uom.product_uom_unit").name,
             "productForm": "原材料",
             "weight": 0,
         }
         protocol_fields = {"returnStatus", "exceptionInfo", "operationTime"}
+        self.assertFalse(self.env["res.partner"].sudo().search([
+            ("ginlong_owner_code", "=", owner_code),
+        ]))
 
         first_response = self._post("/api/ginlong/TPL_Product_Master", payload)
         first_body = json.loads(first_response.text)
@@ -6854,7 +6848,11 @@ class TestGinlongHttpAPI(HttpCase):
             ("ginlong_product_code", "=", product_code),
         ])
         self.assertEqual(len(product), 1)
-        original_name = product.name
+        template = product.product_tmpl_id
+        self.assertEqual(template.name, payload["productName"])
+        owners = self.env["res.partner"].sudo().search([("ginlong_owner_code", "=", owner_code)])
+        self.assertEqual(len(owners), 1)
+        self.assertEqual(owners.name, owner_code)
         business_key = json.dumps([owner_code, product_code], ensure_ascii=False, separators=(",", ":"))
         idempotency = self.env["ginlong.api.idempotency"].sudo().search([
             ("api_code", "=", "API07"),
@@ -6866,29 +6864,30 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(idempotency.state, "succeeded")
         self.assertEqual(idempotency.attempt_count, 1)
         self.assertTrue(json.loads(idempotency.response_json)["success"])
-        original_fingerprint = idempotency.request_fingerprint
-        original_response_json = idempotency.response_json
 
-        same_duplicate = self._post("/api/ginlong/TPL_Product_Master", payload)
-        changed_payload = dict(payload, productName=marker + " changed duplicate", weight=99)
-        changed_duplicate = self._post("/api/ginlong/TPL_Product_Master", changed_payload)
-        for response in (same_duplicate, changed_duplicate):
+        same_upsert = self._post("/api/ginlong/TPL_Product_Master", payload)
+        changed_payload = dict(
+            payload, action="Add", productName=marker + " updated product name", weight=99,
+        )
+        changed_upsert = self._post("/api/ginlong/TPL_Product_Master", changed_payload)
+        for response in (same_upsert, changed_upsert):
             body = json.loads(response.text)
             self.assertEqual(response.status_code, 200)
             self.assertEqual(set(body), protocol_fields)
-            self.assertEqual(body["returnStatus"], "N")
-            self.assertEqual(
-                body["exceptionInfo"],
-                "IDM07: 重复新增，冲突键(owner, productCode)",
-            )
+            self.assertEqual(body["returnStatus"], "Y")
+            self.assertEqual(body["exceptionInfo"], "OK")
 
         self.env.invalidate_all()
+        owners = self.env["res.partner"].sudo().search([("ginlong_owner_code", "=", owner_code)])
+        self.assertEqual(len(owners), 1)
         product = self.env["product.product"].sudo().with_context(active_test=False).search([
             ("ginlong_owner_code", "=", owner_code),
             ("ginlong_product_code", "=", product_code),
         ])
         self.assertEqual(len(product), 1)
-        self.assertEqual(product.name, original_name)
+        self.assertEqual(product.product_tmpl_id.name, changed_payload["productName"])
+        self.assertEqual(product.ginlong_weight, 99)
+        self.assertEqual(len(product.mapped("product_tmpl_id")), 1)
         idempotency = self.env["ginlong.api.idempotency"].sudo().search([
             ("api_code", "=", "API07"),
             ("direction", "=", "inbound"),
@@ -6898,25 +6897,23 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(len(idempotency), 1)
         self.assertEqual(idempotency.state, "succeeded")
         self.assertEqual(idempotency.attempt_count, 1)
-        self.assertEqual(idempotency.request_fingerprint, original_fingerprint)
-        self.assertEqual(idempotency.response_json, original_response_json)
 
         logs = self._committed_api_logs(marker)
         self.assertEqual(len(logs), 3)
-        self.assertTrue(any(log["success"] for log in logs))
-        duplicate_logs = [log for log in logs if log["code"] == "IDM07"]
-        self.assertEqual(len(duplicate_logs), 2)
-        for log in duplicate_logs:
-            self.assertEqual(log["msg"], "重复新增，冲突键(owner, productCode)")
-            self.assertEqual(set(json.loads(log["response_data"])), protocol_fields)
+        self.assertTrue(all(log["success"] for log in logs))
+        self.assertFalse([log for log in logs if log["code"] in {"IDM07", "BUS03"}])
+        self.assertEqual(
+            [log["ginlong_operation_type"] for log in logs],
+            ["Add", "Edit", "Edit"],
+        )
+        self.assertTrue(all(set(json.loads(log["response_data"])) == protocol_fields for log in logs))
 
-    def test_http_api07_archived_product_add_restores_same_variant_lifecycle(self):
-        """通过真实 Ginlong HTTP 路由验证归档产品复用原变体并开启新幂等周期。"""
+    def test_http_api07_archived_product_upsert_restores_same_variant(self):
+        """通过真实 Ginlong HTTP 路由验证归档组合重新 Upsert 时复用原变体。"""
         marker = self.http_test_marker
         owner_code = self.http_owner.ginlong_owner_code
         product_code = "HTTP-ARCHIVE-%s" % self.http_suffix
         payload = {
-            "action": "Add",
             "owner": owner_code,
             "productCode": product_code,
             "productName": marker + " archived API07 product",
@@ -6938,11 +6935,10 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(len(product), 1)
         original_id = product.id
 
-        active_duplicate = self._post("/api/ginlong/TPL_Product_Master", payload)
-        active_duplicate_body = json.loads(active_duplicate.text)
-        self.assertEqual(active_duplicate.status_code, 200)
-        self.assertEqual(active_duplicate_body["returnStatus"], "N")
-        self.assertTrue(active_duplicate_body["exceptionInfo"].startswith("IDM07:"))
+        active_repeat = self._post("/api/ginlong/TPL_Product_Master", payload)
+        active_repeat_body = json.loads(active_repeat.text)
+        self.assertEqual(active_repeat.status_code, 200)
+        self.assertEqual(active_repeat_body["returnStatus"], "Y")
 
         def set_archived(archived):
             """在 HttpCase 当前 ORM 事务切换归档状态，供后续真实 HTTP 请求读取。"""
@@ -6960,11 +6956,9 @@ class TestGinlongHttpAPI(HttpCase):
         restored = self.env["product.product"].sudo().with_context(active_test=False).browse(original_id)
         self.assertTrue(restored.active)
 
-        duplicate = self._post("/api/ginlong/TPL_Product_Master", payload)
-        duplicate_body = json.loads(duplicate.text)
-        self.assertEqual(duplicate.status_code, 200)
-        self.assertEqual(duplicate_body["returnStatus"], "N")
-        self.assertTrue(duplicate_body["exceptionInfo"].startswith("IDM07:"))
+        active_repeat_after_restore = self._post("/api/ginlong/TPL_Product_Master", payload)
+        self.assertEqual(active_repeat_after_restore.status_code, 200)
+        self.assertEqual(json.loads(active_repeat_after_restore.text)["returnStatus"], "Y")
 
         # 改变指纹但不改写模板事实：省略可选 weight，验证历史成功行不会拦截新周期。
         set_archived(True)
@@ -6976,8 +6970,8 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(set(changed_readd_body), protocol_fields)
         self.assertEqual(changed_readd_body["returnStatus"], "Y")
 
-        changed_duplicate = self._post("/api/ginlong/TPL_Product_Master", changed_payload)
-        self.assertEqual(json.loads(changed_duplicate.text)["returnStatus"], "N")
+        changed_repeat = self._post("/api/ginlong/TPL_Product_Master", changed_payload)
+        self.assertEqual(json.loads(changed_repeat.text)["returnStatus"], "Y")
         self.env.invalidate_all()
         products = self.env["product.product"].sudo().with_context(active_test=False).search([
             ("ginlong_owner_code", "=", owner_code),
@@ -7000,7 +6994,7 @@ class TestGinlongHttpAPI(HttpCase):
 
         logs = self._committed_api_logs(marker)
         self.assertEqual(len(logs), 6)
-        self.assertEqual(len([row for row in logs if row["code"] == "IDM07"]), 3)
+        self.assertEqual(len([row for row in logs if row["code"] == "IDM07"]), 0)
         self.assertTrue(all(set(json.loads(row["response_data"])) == protocol_fields for row in logs))
 
     def test_http_api01_active_order_conflict_precedes_old_idempotency_row(self):

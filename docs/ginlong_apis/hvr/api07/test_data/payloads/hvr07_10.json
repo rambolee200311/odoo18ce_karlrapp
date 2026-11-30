@@ -1,7 +1,6 @@
 {
-  "action": "Add",
-  "owner": "HVR07-20261119-OWNER-A",
-  "productCode": "HVR07-20261119-RETRY",
+  "owner": "HVR07-20261130-UPSERT-OWNER-A",
+  "productCode": "HVR07-20261130-UPSERT-RETRY",
   "productName": "HVR07 单位修正重试产品",
   "specificationModel": "HVR07-RETRY-MODEL",
   "unit": "HVR07-NO-SUCH-UOM",

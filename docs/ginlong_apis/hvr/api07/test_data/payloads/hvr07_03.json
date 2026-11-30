@@ -1,7 +1,6 @@
 {
-  "action": "Add",
-  "owner": "HVR07-20261119-OWNER-B",
-  "productCode": "HVR07-20261119-RAW-A",
+  "owner": "HVR07-20261130-UPSERT-OWNER-B",
+  "productCode": "HVR07-20261130-UPSERT-RAW-A",
   "productName": "HVR07 原材料产品",
   "specificationModel": "HVR07-RAW-MODEL",
   "unit": "台",

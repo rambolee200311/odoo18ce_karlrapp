@@ -1,7 +1,6 @@
 {
-  "action": "Add",
-  "owner": "HVR07-20261119-OWNER-A",
-  "productCode": "HVR07-20261119-BAD-VARCHAR-TYPE",
+  "owner": "HVR07-20261130-UPSERT-OWNER-AUTO",
+  "productCode": "HVR07-20261130-UPSERT-BAD-VARCHAR-TYPE",
   "productName": 12345,
   "specificationModel": "HVR07-RAW-MODEL",
   "unit": "台",

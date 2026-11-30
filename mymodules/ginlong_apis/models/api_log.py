@@ -4,6 +4,7 @@ import json
 
 from odoo import api, fields, models, _
 from odoo.exceptions import UserError
+from odoo.http import request
 
 
 _GINLONG_API_OBJECT_IDS = {
@@ -55,6 +56,15 @@ class WorldDepotAPILog(models.Model):
         readonly=True,
     )
 
+    ginlong_operation_type = fields.Selection(
+        [("Add", "Add"), ("Edit", "Edit")],
+        string="业务操作",
+        readonly=True,
+        index=True,
+        copy=False,
+        help="API07 按处理前的有效产品记录自动写入 Add 或 Edit。",
+    )
+
     source_record = fields.Reference(
         selection=[
             ("world.depot.inbound.order", "入库单"),
@@ -76,6 +86,32 @@ class WorldDepotAPILog(models.Model):
         copy=False,
         ondelete="set null",
     )
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        """把当前 API07 HTTP 请求判定出的操作类型写入共享 API Log。
+
+        参数：
+            vals_list: 待创建的 API 日志字段值列表。
+
+        返回：
+            创建后的 API 日志记录集。
+
+        只有 Ginlong API07 请求上下文携带由业务键解析出的 Add/Edit 时才填入该字段；
+        其他客户接口和其他 Ginlong API 的日志写入保持原样。
+        """
+        try:
+            api_code = request.ginlong_api_code
+            operation_type = request.ginlong_api_operation_type
+        except (AttributeError, RuntimeError):
+            api_code = operation_type = False
+
+        if api_code == "API07" and operation_type in {"Add", "Edit"}:
+            for values in vals_list:
+                request_path = values.get("request_path", "")
+                if "TPL_Product_Master" in request_path or request_path.endswith("/api07"):
+                    values.setdefault("ginlong_operation_type", operation_type)
+        return super().create(vals_list)
 
     @api.depends("request_path")
     def _compute_ginlong_api_code(self):

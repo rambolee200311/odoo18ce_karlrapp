@@ -1,14 +1,14 @@
 [
   {
     "id": "HVR07-01",
-    "title": "新增原材料",
+    "title": "自动创建货主并新增原材料",
     "payload": "test_data/payloads/hvr07_01.json",
     "curl": "test_data/curl/hvr07_01.sh",
     "auth_mode": "valid"
   },
   {
     "id": "HVR07-02",
-    "title": "重复提交完全相同的 Add",
+    "title": "相同及变更报文重复 Upsert",
     "payload": "test_data/payloads/hvr07_02.json",
     "curl": "test_data/curl/hvr07_02.sh",
     "auth_mode": "valid",
@@ -16,7 +16,7 @@
       {
         "payload": "test_data/payloads/hvr07_02_changed.json",
         "curl": "test_data/curl/hvr07_02_changed.sh",
-        "purpose": "同一 owner + productCode、不同 Payload 的重复 Add 也必须失败"
+        "purpose": "同一 owner + productCode、不同 Payload 的 Upsert 更新原档案"
       }
     ]
   },
@@ -64,21 +64,21 @@
   },
   {
     "id": "HVR07-09",
-    "title": "相同 Payload 重复 Edit",
+    "title": "相同 Payload 重复 Upsert",
     "payload": "test_data/payloads/hvr07_09.json",
     "curl": "test_data/curl/hvr07_09.sh",
     "auth_mode": "valid"
   },
   {
     "id": "HVR07-10",
-    "title": "不存在的单位导致失败",
+    "title": "未知单位自动加入 Unit 类别",
     "payload": "test_data/payloads/hvr07_10.json",
     "curl": "test_data/curl/hvr07_10.sh",
     "auth_mode": "valid"
   },
   {
     "id": "HVR07-11",
-    "title": "修正单位后使用同一业务键重试",
+    "title": "同一业务键再次 Upsert 更新已有产品",
     "payload": "test_data/payloads/hvr07_11.json",
     "curl": "test_data/curl/hvr07_11.sh",
     "auth_mode": "valid"
@@ -134,7 +134,7 @@
   },
   {
     "id": "HVR07-19",
-    "title": "VARCHAR productName 使用数字类型",
+    "title": "VARCHAR productName 数字值按文本保存",
     "payload": "test_data/payloads/hvr07_19.json",
     "curl": "test_data/curl/hvr07_19.sh",
     "auth_mode": "valid"

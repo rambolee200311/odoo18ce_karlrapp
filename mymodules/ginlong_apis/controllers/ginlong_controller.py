@@ -269,12 +269,19 @@ class GinlongSimulationController(http.Controller):
             )
             if is_api01_add and not services.api01_uses_bonded_forecast_sn(payload):
                 validation_payload = {key: value for key, value in payload.items() if key != "snList"}
-            # 先校验适用的 O 列字段及嵌套行，再做 Action 规范化、幂等查询或业务 ORM 操作。
+            # 先校验适用的 O 列字段及嵌套行，再做 Action 解析、幂等查询或业务 ORM 操作。
             validate_payload(api_code, validation_payload, direction="request")
             request_path = getattr(request.httprequest, "path", "")
-            payload = services.normalize_inbound_action(
-                api_code, payload, strict=request_path.startswith("/api/ginlong/"),
-            )
+            if api_code == "API07":
+                # API07 对外不再接收 Action；按有效业务键现状在服务器端决定 Add/Edit。
+                operation_type = services.api07_operation_type(request.env, api_user, payload)
+                request.ginlong_api_operation_type = operation_type
+                payload = {key: value for key, value in payload.items() if key != "action"}
+                payload["action"] = operation_type
+            else:
+                payload = services.normalize_inbound_action(
+                    api_code, payload, strict=request_path.startswith("/api/ginlong/"),
+                )
             def resolve_lifecycle(lifecycle_env):
                 """在给定 ORM Environment 中解析当前有效业务生命周期。"""
                 lifecycle_user = lifecycle_env["world.depot.api.user"].sudo().browse(api_user.id)

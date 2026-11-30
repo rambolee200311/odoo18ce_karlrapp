@@ -3,13 +3,13 @@
 import json
 
 
-RUN = "HVR07-20261119"
+RUN = "HVR07-20261130-UPSERT"
 
 
 def verify_api07_hvr():
     """只读列出本轮 HVR 标记的 API07 产品与处理证据。"""
     owners = env["res.partner"].sudo().search([
-        ("ginlong_owner_code", "in", [RUN + "-OWNER-A", RUN + "-OWNER-B"]),
+        ("ginlong_owner_code", "in", [RUN + "-OWNER-A", RUN + "-OWNER-B", RUN + "-OWNER-AUTO"]),
     ], order="ginlong_owner_code,id")
     print("=== 测试货主（ORM） ===")
     for owner in owners:
@@ -23,7 +23,7 @@ def verify_api07_hvr():
                           "owner_id": project.owner.id, "warehouse_id": project.warehouse.id},
                          ensure_ascii=False))
 
-    test_login_users = env["res.users"].sudo().search([("login", "=", "hvr_api07_manual")])
+    test_login_users = env["res.users"].sudo().search([("login", "=", "hvr_api07_upsert_manual")])
     api_users = env["world.depot.api.user"].sudo().search([
         ("user_id", "in", test_login_users.ids + [env.ref("base.public_user").id]),
         "|", ("project", "in", projects.ids), ("project", "=", False),

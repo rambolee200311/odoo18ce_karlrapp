@@ -1,7 +1,6 @@
 {
-  "action": "Add",
-  "owner": "HVR07-20261119-OWNER-A",
-  "productCode": "HVR07-20261119-SEMI-A",
+  "owner": "HVR07-20261130-UPSERT-OWNER-A",
+  "productCode": "HVR07-20261130-UPSERT-SEMI-A",
   "productName": "HVR07 半成品产品",
   "specificationModel": "HVR07-SEMI-MODEL",
   "unit": "台",
