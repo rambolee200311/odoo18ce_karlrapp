@@ -267,14 +267,13 @@ def callback_event_identity(api_code, payload, context):
     return stable_key, _fingerprint(payload, api_code=api_code)
 
 
-def _legacy_success_log(env, api_code, fingerprint, source_record):
-    """按旧版 API Log 的来源、接口及报文指纹读取兼容成功记录。"""
+def _legacy_callback_log(env, api_code, fingerprint, source_record):
+    """按来源、接口及报文指纹读取升级前的最近一次回传日志。"""
     source_ref = "%s,%s" % (source_record._name, source_record.id)
     logs = env["world.depot.api.log"].sudo().search([
         ("ginlong_api_code", "=", api_code),
         ("source_record", "=", source_ref),
-        ("success", "=", True),
-    ], order="request_time asc, id asc")
+    ], order="request_time desc, id desc")
     for log in logs:
         try:
             logged_payload = json.loads(log.request_data or "")
@@ -283,6 +282,51 @@ def _legacy_success_log(env, api_code, fingerprint, source_record):
         if isinstance(logged_payload, dict) and _fingerprint(logged_payload, api_code=api_code) == fingerprint:
             return log
     return env["world.depot.api.log"]
+
+
+def _legacy_log_outcome(log, api_code):
+    """依据旧 API Log 中实际 HTTP 证据分类，无法定论时保守归为未知。"""
+    if log.success:
+        return "succeeded"
+    try:
+        response = json.loads(log.response_data or log.data or "")
+    except (TypeError, ValueError):
+        response = None
+    if isinstance(response, dict):
+        status = str(response.get("returnStatus") or "").strip().casefold()
+        if status == "n":
+            return "failed"
+    else:
+        status = ""
+    if log.code and str(log.code).isdigit():
+        status_code = int(log.code)
+        if status_code >= 500 or not 200 <= status_code < 300:
+            return "unknown"
+    else:
+        status_code = 0
+    if status == "y":
+        try:
+            from .validators.payload_validator import validate_payload
+            validate_payload(api_code, response, direction="response")
+        except (ImportError, ValueError):
+            return "unknown"
+        return "succeeded"
+    # BLOCKED 表示客户端在发出 HTTP 前拦截，唯有网络异常仍可能已到达对端。
+    if str(log.code or "").upper() == "BLOCKED":
+        detail = (log.exception_details or "").casefold()
+        if any(token in detail for token in (
+            "timeout", "timed out", "connection", "max retries", "remote end closed",
+        )):
+            return "unknown"
+        return "failed"
+    if status_code:
+        return "unknown"
+    detail = (log.exception_details or "").casefold()
+    if any(token in detail for token in (
+        "timeout", "timed out", "connection", "max retries", "remote end closed",
+    )):
+        return "unknown"
+    return "failed"
 
 
 def inspect_callback_event(env, api_code, payload, context, source_record, invoked_at=None):
@@ -328,10 +372,11 @@ def inspect_callback_event(env, api_code, payload, context, source_record, invok
             "response": _result_from_record(latest),
         }
 
-    legacy_log = _legacy_success_log(env, api_code, fingerprint, source_record)
+    legacy_log = _legacy_callback_log(env, api_code, fingerprint, source_record)
     if legacy_log:
+        legacy_state = _legacy_log_outcome(legacy_log, api_code)
         return {
-            "state": "succeeded", "stable_key": stable_key, "fingerprint": fingerprint,
+            "state": legacy_state, "stable_key": stable_key, "fingerprint": fingerprint,
             "root_id": root.id if root else False,
             "generation": root.execution_generation if root else 0,
             "legacy_log_id": legacy_log.id,
@@ -409,9 +454,9 @@ def _callback_execution_slot(stable_key, generation):
 def execute_callback_event(
     env, api_code, payload, context, source_record, operation, invoked_at=None,
     expected_generation=None, confirmation_token=None, confirmed_by_id=None,
-    legacy_log_id=None, force_repeat=False,
+    legacy_log_id=None, legacy_state="succeeded", force_repeat=False,
 ):
-    """串行执行 API02/04/06/08 的一个稳定业务事件，并追加确认后的独立 Event。
+    """串行执行 API02/04/06/08/10 的一个稳定业务事件，并追加独立 Event。
 
     返回字典包含 ``sent``、``state``、``result``、``record`` 及 ``reason``；
     竞争请求在等待期间发现同事件已完成时返回 ``sent=False``，不会生成 HTTP Log。
@@ -437,20 +482,22 @@ def execute_callback_event(
             first_execution = False
             if not root:
                 if legacy_log_id:
-                    # 升级前的成功 API Log 作为历史锚点，首个新版本尝试另建有唯一槽位的 Event。
+                    # 升级前的 API Log 作为状态锚点，首个新版本尝试另建独立 Event。
                     legacy_log = env["world.depot.api.log"].sudo().browse(legacy_log_id)
                     root = model.create({
                         "api_code": api_code, "direction": "outbound", "action": payload.get("action") or False,
                         "business_key": stable_key, "event_key": "root:%s" % fingerprint,
                         "stable_event_key": stable_key, "coordination_key": stable_key,
-                        "request_fingerprint": fingerprint, "state": "succeeded", "attempt_count": 0,
+                        "request_fingerprint": fingerprint, "state": legacy_state, "attempt_count": 0,
                         "response_json": _canonical_json({
-                            "state": "succeeded", "status_code": int(legacy_log.code or 0),
+                            "state": legacy_state, "status_code": int(legacy_log.code or 0)
+                            if str(legacy_log.code or "").isdigit() else None,
                             "response_text": legacy_log.response_data or legacy_log.data or "",
-                            "error": False,
+                            "error": legacy_log.exception_details or False,
                         }),
                         "execution_generation": 0, "active_execution": False,
                         "last_completed_at": legacy_log.request_time,
+                        "last_outcome_state": legacy_state,
                         "legacy_api_log_id": legacy_log.id,
                     })
                 else:

@@ -15,20 +15,24 @@
                     <group invisible="not multi_event">
                         <field name="scope" widget="radio"/>
                     </group>
-                    <div class="alert alert-warning" role="alert" invisible="not has_unknown">
-                        上次请求结果未知；接收方可能已处理。勾选后才会重试未知事件。
+                    <div class="alert alert-warning" role="alert" invisible="not has_succeeded">
+                        <span invisible="multi_event">本次内容已有成功记录。点击“确定重复回传”会实际重发，接收方可能重复处理。</span>
+                        <span invisible="not multi_event">所选业务事件中含有成功项。默认只回传未成功项；选择“回传全部”会再次发送成功项。</span>
                     </div>
-                    <field name="confirm_unknown" invisible="not has_unknown"/>
+                    <div class="alert alert-warning" role="alert" invisible="not has_unknown">
+                        上次请求结果未知；接收方可能已经处理。确认后会实际重新发送。
+                    </div>
                     <field name="source_record" invisible="1"/>
                     <field name="event_snapshots" invisible="1"/>
                     <field name="confirmation_token" invisible="1"/>
                     <field name="multi_event" invisible="1"/>
+                    <field name="has_succeeded" invisible="1"/>
                     <field name="has_unknown" invisible="1"/>
                     <field name="consumed" invisible="1"/>
                 </sheet>
                 <footer>
-                    <button name="action_confirm" type="object" string="确认回传" class="oe_highlight"/>
-                    <button name="action_cancel" type="object" string="取消" class="btn-secondary"/>
+                    <button name="action_confirm" type="object" string="确定重复回传" class="oe_highlight"/>
+                    <button name="action_cancel" type="object" string="不重复回传" class="btn-secondary"/>
                 </footer>
             </form>
         </field>

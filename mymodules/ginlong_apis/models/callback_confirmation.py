@@ -8,19 +8,20 @@ from odoo.exceptions import AccessError, UserError
 
 
 class GinlongCallbackConfirmation(models.TransientModel):
-    """确认 API02/04/06/08 的重复或结果未知回传；不保存业务 Payload。"""
+    """确认 API02/04/06/08/10 的重复或结果未知回传；不保存业务 Payload。"""
 
     _name = "ginlong.api.callback.confirmation"
     _description = "Ginlong Callback Confirmation"
 
     api_code = fields.Selection(
-        [(code, code) for code in ("API02", "API04", "API06", "API08")],
+        [(code, code) for code in ("API02", "API04", "API06", "API08", "API10")],
         required=True, readonly=True,
     )
     source_record = fields.Reference(
         selection=[
             ("world.depot.inbound.order", "入库单"),
             ("world.depot.outbound.order", "出库单"),
+            ("world.depot.stocktake.order", "盘点单"),
         ],
         required=True, readonly=True,
     )
@@ -29,16 +30,16 @@ class GinlongCallbackConfirmation(models.TransientModel):
     event_snapshots = fields.Text(required=True, readonly=True)
     confirmation_token = fields.Char(required=True, default=lambda self: uuid.uuid4().hex, readonly=True)
     scope = fields.Selection(
-        [("unsuccessful", "仅回传未成功项"), ("all", "回传全部"), ("cancel", "取消")],
+        [("unsuccessful", "仅回传未成功项"), ("all", "回传全部")],
         required=True, default="unsuccessful",
     )
     multi_event = fields.Boolean(readonly=True)
+    has_succeeded = fields.Boolean(readonly=True)
     has_unknown = fields.Boolean(readonly=True)
-    confirm_unknown = fields.Boolean(string="我确认结果未知的请求可能已被锦浪处理，仍要重试")
     consumed = fields.Boolean(default=False, readonly=True)
 
     def _source_order(self):
-        """解析并校验向导所引用的入库或出库订单。"""
+        """解析并校验向导所引用的入库单、出库单或盘点单。"""
         self.ensure_one()
         order = self.source_record.exists() if self.source_record else False
         if not order:
@@ -55,10 +56,10 @@ class GinlongCallbackConfirmation(models.TransientModel):
         order = self._source_order()
         self.write({"consumed": True})
 
-        if self.scope == "cancel":
+        if self.scope not in {"unsuccessful", "all"}:
             from .ginlong_callbacks import _callback_chatter
-            _callback_chatter(order, self.api_code, "取消回传", self.scope, self._snapshot_labels())
-            return self._notification(_("已取消，本次没有发送 HTTP 请求。"), success=False)
+            _callback_chatter(order, self.api_code, "不重复回传", self.scope, self._snapshot_labels())
+            return self._notification(_("已关闭，本次没有发送 HTTP 请求。"), success=False)
 
         from .. import idempotency
         from .ginlong_callbacks import (
@@ -114,22 +115,23 @@ class GinlongCallbackConfirmation(models.TransientModel):
                 selection="all" if not self.multi_event else self.scope,
                 snapshots=saved,
                 confirmation_token=self.confirmation_token,
-                include_unknown=self.confirm_unknown,
+                # 用户点击“确定重复回传”即明确同意对未知结果再次发送。
+                include_unknown=True,
                 user_id=self.env.user.id,
             )
         except Exception as exc:
             return self._notification(str(exc), success=False)
 
     def action_cancel(self):
-        """消费并取消本次确认，只写来源 Chatter，不发送 HTTP。"""
+        """消费“不重复回传”决定，只写来源 Chatter，不发送 HTTP。"""
         self.ensure_one()
         if self.consumed:
             return self._notification(_("该确认已使用，本次没有发送。"), success=False)
         order = self._source_order()
         self.write({"consumed": True})
         from .ginlong_callbacks import _callback_chatter
-        _callback_chatter(order, self.api_code, "取消回传", self.scope, self._snapshot_labels())
-        return self._notification(_("已取消，本次没有发送 HTTP 请求。"), success=False)
+        _callback_chatter(order, self.api_code, "不重复回传", self.scope, self._snapshot_labels())
+        return self._notification(_("已关闭，本次没有发送 HTTP 请求。"), success=False)
 
     def _snapshot_labels(self):
         """安全提取本次向导摘要中的业务对象名称。"""

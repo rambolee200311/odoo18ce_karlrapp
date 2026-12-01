@@ -36,7 +36,7 @@ class GinlongAPIIdempotency(models.Model):
     confirmed_by_id = fields.Many2one("res.users", string="重复回传确认人", readonly=True)
     confirmed_at = fields.Datetime(string="重复回传确认时间", readonly=True)
     legacy_api_log_id = fields.Many2one(
-        "world.depot.api.log", string="历史成功日志", readonly=True, ondelete="set null",
+        "world.depot.api.log", string="历史回传日志", readonly=True, ondelete="set null",
     )
     execution_generation = fields.Integer(default=0, readonly=True)
     active_execution = fields.Boolean(default=False, readonly=True)

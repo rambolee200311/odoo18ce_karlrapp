@@ -363,33 +363,6 @@ def _write_api_log(order, api_code, endpoint, payload, response_text, status_cod
     })
 
 
-def _response_error(response, api_code):
-    """验证 HTTP 和 Ginlong JSON 成功状态，返回错误文本或 False。
-
-    参数：
-        response: `requests` 返回的 HTTP Response。
-
-    返回：
-        请求失败时的用户可见错误文本；成功时返回 False。
-    """
-    if not 200 <= response.status_code < 300:
-        return _("Ginlong HTTP 返回状态 %s。") % response.status_code
-    try:
-        data = response.json()
-    except (TypeError, ValueError):
-        return _("Ginlong 响应不是有效 JSON。")
-    if not isinstance(data, dict):
-        return _("Ginlong 响应 JSON 必须是对象。")
-    try:
-        validate_payload(api_code, data, direction="response")
-    except (RequiredFieldError, FieldTypeValidationError) as error:
-        return str(error)
-    return_status = str(data.get("returnStatus") or "").strip().casefold()
-    if return_status != "y":
-        return data.get("exceptionInfo") or _("Ginlong 未返回成功状态 returnStatus=Y。")
-    return False
-
-
 def _callback_context(order, api_code, source_record=None):
     """为回传事件生成不依赖 write_date 的稳定业务来源上下文。"""
     source_record = source_record or order
@@ -493,7 +466,7 @@ def _candidate_snapshot(order, api_code, candidate, status):
 
 
 def _callback_confirmation_action(order, api_code, candidates, classifications):
-    """打开通用业务确认向导，供业务用户决定是否重复发送。"""
+    """打开通用业务确认向导，按成功或未知状态显示对应风险提示。"""
     event_rows = []
     display_lines = []
     for candidate, classification in zip(candidates, classifications):
@@ -527,6 +500,7 @@ def _callback_confirmation_action(order, api_code, candidates, classifications):
         "event_summary": "\n".join("%s：%s" % (row["label"], row["state"]) for row in event_rows),
         "history_summary": "\n".join(display_lines),
         "multi_event": multi,
+        "has_succeeded": any(item.get("state") == "succeeded" for item in classifications),
         "has_unknown": any(item.get("state") == "unknown" for item in classifications),
         "scope": "unsuccessful",
     })
@@ -543,7 +517,7 @@ def _callback_confirmation_action(order, api_code, candidates, classifications):
 
 
 def _callback_chatter(order, api_code, decision, scope, labels):
-    """将确认或取消决定追加至来源订单的 Chatter，不修改既有业务事实。"""
+    """将重复回传或不重复回传决定追加至来源单据的 Chatter。"""
     if hasattr(order, "message_post"):
         order.message_post(body=_(
             "Ginlong %(api)s 回传确认：%(decision)s；范围：%(scope)s；对象：%(labels)s；用户：%(user)s；时间：%(time)s。"
@@ -556,7 +530,8 @@ def _callback_chatter(order, api_code, decision, scope, labels):
 
 def _send_callback_candidate(order, api_code, url, candidate, invoked_at,
                              expected_generation=None, confirmation_token=None,
-                             force_repeat=False, legacy_log_id=None):
+                             force_repeat=False, legacy_log_id=None,
+                             legacy_state="succeeded"):
     """通过现有幂等记录串行发送一个业务事件，并将实际 HTTP 与 Event 关联。"""
     payload = candidate["payload"]
     def send_once():
@@ -582,7 +557,7 @@ def _send_callback_candidate(order, api_code, url, candidate, invoked_at,
         order.env, api_code, payload, candidate["context"], candidate["source"], send_once,
         invoked_at=invoked_at, expected_generation=expected_generation,
         confirmation_token=confirmation_token, confirmed_by_id=order.env.user.id if confirmation_token else False,
-        legacy_log_id=legacy_log_id, force_repeat=force_repeat,
+        legacy_log_id=legacy_log_id, legacy_state=legacy_state, force_repeat=force_repeat,
     )
     if not execution["sent"]:
         return execution
@@ -626,19 +601,12 @@ def _process_confirmable_callbacks(order, api_code, url, candidates, invoked_at,
     for candidate, classification in zip(candidates, classifications):
         status = classification["state"]
         snapshot = snapshot_by_key.get(classification.get("stable_key"))
-        if selection == "cancel":
-            skipped += 1
-            continue
         if selection == "unsuccessful" and status == "succeeded":
             skipped += 1
             continue
         if status in {"processing", "overlap"}:
             skipped += 1
             failures.append("%s：事件正在处理或刚完成，未重复发送" % candidate["label"])
-            continue
-        if status == "unknown" and not include_unknown:
-            skipped += 1
-            failures.append("%s：结果未知；未确认风险，已跳过" % candidate["label"])
             continue
         if status == "succeeded" and selection != "all" and not (snapshot and snapshot.get("state") == "succeeded"):
             skipped += 1
@@ -648,7 +616,7 @@ def _process_confirmable_callbacks(order, api_code, url, candidates, invoked_at,
 
         token = False
         force_repeat = False
-        legacy_id = False
+        legacy_id = classification.get("legacy_log_id") or False
         expected_generation = None
         # 首次发送和失败重试也携带按钮判定时看到的事件代次，以阻止等待中的
         # 第二个事务在前一个请求提交后继续外发；不依赖秒级 Datetime 排序。
@@ -660,16 +628,17 @@ def _process_confirmable_callbacks(order, api_code, url, candidates, invoked_at,
             force_repeat = status == "succeeded" or (
                 status == "unknown" and include_unknown
             )
+            legacy_id = snapshot.get("legacy_log_id") or legacy_id
             if force_repeat:
                 import hashlib as _hashlib
                 token = _hashlib.sha256(
                     (confirmation_token + classification["stable_key"]).encode("utf-8")
                 ).hexdigest()
-                legacy_id = snapshot.get("legacy_log_id") or False
         execution = _send_callback_candidate(
             order, api_code, url, candidate, invoked_at,
             expected_generation=expected_generation, confirmation_token=token,
             force_repeat=force_repeat, legacy_log_id=legacy_id,
+            legacy_state=snapshot.get("state", "succeeded") if snapshot else "succeeded",
         )
         if execution["sent"]:
             sent += 1
@@ -680,11 +649,8 @@ def _process_confirmable_callbacks(order, api_code, url, candidates, invoked_at,
             skipped += 1
             failures.append("%s：%s" % (candidate["label"], execution.get("reason") or execution["state"]))
 
-    if selection == "cancel":
-        _callback_chatter(order, api_code, "取消回传", selection, [c["label"] for c in candidates])
-        return _callback_notification(_("已取消，本次没有发送 HTTP 请求。"), success=False)
     if selection is not None:
-        _callback_chatter(order, api_code, "确认回传", selection, [c["label"] for c in candidates])
+        _callback_chatter(order, api_code, "确定重复回传", selection, [c["label"] for c in candidates])
     message = _("本次实际发送 %(sent)s 个事件，未发送/跳过 %(skipped)s 个。") % {
         "sent": sent, "skipped": skipped,
     }
@@ -694,7 +660,7 @@ def _process_confirmable_callbacks(order, api_code, url, candidates, invoked_at,
 
 
 def _send_confirmable_callback(order, api_code, url):
-    """处理 API02/04/06/08 的重复回传确认及稳定事件并发控制。"""
+    """处理 API02/04/06/08/10 的重复回传确认及稳定事件并发控制。"""
     invoked_at = idempotency.callback_now()
     try:
         if not url:
@@ -722,123 +688,10 @@ def _send_confirmable_callback(order, api_code, url):
 
 
 def send_callback(order, api_code):
-    """统一人工回传入口；API10 保留既有行为，其余四个接口启用确认机制。"""
+    """统一五个人工回传接口的判重、确认和实际 HTTP 发送入口。"""
     order.ensure_one()
     endpoint = order.env["res.config.settings"].get_ginlong_callback_endpoint(api_code)
-    if api_code in {"API02", "API04", "API06", "API08"}:
-        return _send_confirmable_callback(order, api_code, endpoint["url"])
-    return _send_legacy_callback(order, api_code)
-
-
-def _send_legacy_callback(order, api_code):
-    """读取已保存 ORM 数据，同步 POST Ginlong 并记录本次结果。
-
-    参数：
-        order: 持久化的入库单、出库单或客户盘点单。
-        api_code: API02、API04、API06、API08 或 API10。
-
-    返回：
-        Odoo 客户端通知 Action；每次按钮点击都会单独追加一条 API 日志。
-    """
-    order.ensure_one()
-    endpoint = order.env["res.config.settings"].get_ginlong_callback_endpoint(api_code)
-    url = endpoint["url"]
-    if api_code == "API04":
-        return _send_api04_pickings(order, url)
-    payload = None
-    response_text = ""
-    status_code = None
-    error = None
-    try:
-        if not url:
-            raise UserError(_("请先由管理员配置该接口的完整 Endpoint URL。"))
-
-        # 按钮只读取已保存的 ORM 记录，不接收前端未保存值；flush 确保先前的表单写入在本事务内可见。
-        order.env.flush_all()
-        payload = _build_payload(api_code, order)
-        validate_payload(api_code, payload, direction="request")
-        source_key = (
-            getattr(order, "reference", False)
-            or getattr(order, "count_order_no", False)
-            or str(order.id)
-        )
-        event_context = {
-            "source": {
-                "model": order._name,
-                "id": order.id,
-                "business_key": source_key,
-                "write_date": fields.Datetime.to_string(order.write_date) if order.write_date else "",
-            },
-        }
-
-        def send_once():
-            """发送一次真实 HTTP 请求并将明确失败与结果未知分开保存。"""
-            try:
-                response = requests.post(
-                    url,
-                    json=payload,
-                    headers={"Content-Type": "application/json"},
-                    timeout=_HTTP_TIMEOUT,
-                )
-            except requests.RequestException as exc:
-                # 请求超时或连接中断时，对端可能已收到报文；保留同一事件供人工安全重试。
-                return {
-                    "state": "unknown",
-                    "status_code": None,
-                    "response_text": "",
-                    "error": str(exc),
-                }
-            response_body = response.text or ""
-            response_error = _response_error(response, api_code)
-            return {
-                "state": "failed" if response_error else "succeeded",
-                "status_code": response.status_code,
-                "response_text": response_body,
-                "error": response_error or False,
-            }
-
-        outcome = idempotency.execute(
-            order.env,
-            api_code,
-            payload,
-            send_once,
-            direction="outbound",
-            context=event_context,
-        )
-        status_code = outcome.get("status_code")
-        response_text = outcome.get("response_text") or ""
-        error = outcome.get("error") or False
-    except PG_CONCURRENCY_EXCEPTIONS_TO_RETRY:
-        # 并发重试交给 Odoo 请求事务层，防止转换成普通回传错误后继续提交。
-        raise
-    except (UserError, requests.RequestException, ValueError) as exc:
-        error = str(exc)
-        safe_url = _safe_endpoint_for_log(url)
-        if url and safe_url != url:
-            error = error.replace(url, safe_url)
-        error = _redact_endpoint_secrets(error, url)
-        _logger.info("Ginlong callback %s failed: %s", api_code, error)
-    except Exception as exc:  # 未预期错误也需显示并为这次尝试追加日志。
-        error = _redact_endpoint_secrets(str(exc), url)
-        _logger.exception("Unexpected Ginlong callback error for %s", api_code)
-
-    # 每次按钮点击都新增日志行；不覆盖或修改以前的发送记录。
-    _write_api_log(order, api_code, url, payload, response_text, status_code, error)
-    return {
-        "type": "ir.actions.client",
-        "tag": "display_notification",
-        "params": {
-            "title": _("Ginlong 回传结果"),
-            "message": error or _("Ginlong 已确认接收。"),
-            "type": "danger" if error else "success",
-            "sticky": True,
-        },
-    }
-
-
-def _send_api04_pickings(order, url):
-    """保留旧内部调用名，但统一转入 API04 的通用回传确认流程。"""
-    return _send_confirmable_callback(order, "API04", url)
+    return _send_confirmable_callback(order, api_code, endpoint["url"])
 
 def _callback_notification(message, success=False):
     """生成统一的 Odoo 客户端通知，显示本次回传操作结果。"""

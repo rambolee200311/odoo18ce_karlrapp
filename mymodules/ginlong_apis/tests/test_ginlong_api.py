@@ -2095,8 +2095,8 @@ class TestGinlongAPI(TransactionCase):
                     "unknown",
                 )
 
-    def test_callback_unknown_http_responses_require_risk_confirmation(self):
-        """通过真实本机 HTTP 验证无明确 N 的 5xx 和不完整 2xx 需用户确认后重试。"""
+    def test_callback_unknown_http_responses_use_two_button_confirmation(self):
+        """通过真实本机 HTTP 验证未知结果仅由明确的重复回传按钮授权重试。"""
         scenarios = (
             (503, {"error": "temporary failure"}),
             (200, {"returnStatus": "Y"}),
@@ -2126,8 +2126,8 @@ class TestGinlongAPI(TransactionCase):
                 self.assertEqual(confirmation["res_model"], "ginlong.api.callback.confirmation")
                 wizard = self.env["ginlong.api.callback.confirmation"].browse(confirmation["res_id"])
                 self.assertTrue(wizard.has_unknown)
+                self.assertFalse(wizard.has_succeeded)
                 self.assertEqual(len(receiver.records), 1, "风险确认前不得发送重试 HTTP")
-                wizard.confirm_unknown = True
                 retry = wizard.action_confirm()
                 self.assertEqual(retry["params"]["type"], "success")
                 self.assertEqual(len(receiver.records), 2)
@@ -2261,8 +2261,8 @@ class TestGinlongAPI(TransactionCase):
             ("request_path", "=", endpoint),
             ("ginlong_api_code", "=", "API02"),
         ], order="request_time asc, id asc")
-        historical_log = historical_logs[0]
-        self.assertEqual(historical_log, earlier_historical_log)
+        historical_log = historical_logs[-1]
+        self.assertEqual(historical_log, later_historical_log)
         self.assertTrue(historical_log.success)
 
         try:
@@ -2271,7 +2271,7 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(receiver.records, [])
             wizard = self.env["ginlong.api.callback.confirmation"].browse(action["res_id"])
             self.assertIn("succeeded", wizard.history_summary)
-            self.assertIn("2026-01-01 10:00:00", wizard.history_summary)
+            self.assertIn("2026-02-01 10:00:00", wizard.history_summary)
             snapshots = json.loads(wizard.event_snapshots)
             self.assertEqual(snapshots[0]["legacy_log_id"], historical_log.id)
             confirmed = wizard.action_confirm()
@@ -2333,7 +2333,7 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(len(logs), 1)
         self.assertTrue(logs.success)
         self.assertTrue(logs.ginlong_idempotency_id)
-        self.assertTrue(any("取消回传" in (message.body or "") for message in order.message_ids))
+        self.assertTrue(any("不重复回传" in (message.body or "") for message in order.message_ids))
         self.assertEqual(first["params"]["type"], "success")
 
     def test_api04_mixed_success_and_failed_pickings_defaults_to_only_unsuccessful(self):
@@ -2379,8 +2379,8 @@ class TestGinlongAPI(TransactionCase):
         self.assertFalse(logs[1].success)
         self.assertTrue(logs[2].success)
 
-    def test_api04_multi_picking_unknown_requires_risk_confirmation(self):
-        """验证 API04 多 Picking 的明确失败可直接重试，结果未知必须单独确认风险。"""
+    def test_api04_multi_picking_confirmation_retries_unknown_and_failed_only(self):
+        """验证多 Picking 混合结果用同一明确确认动作重试未成功事件。"""
         created = services.api01(
             self.env, self.api_user, self._api01("API04-UNKNOWN-%s" % uuid.uuid4().hex[:8])
         )
@@ -2409,20 +2409,11 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(retry_failed["res_model"], "ginlong.api.callback.confirmation")
             wizard = self.env["ginlong.api.callback.confirmation"].browse(retry_failed["res_id"])
             self.assertTrue(wizard.has_unknown)
+            self.assertTrue(wizard.has_succeeded)
             self.assertEqual(wizard.scope, "unsuccessful")
             retry_result = wizard.action_confirm()
-            self.assertEqual(retry_result["params"]["type"], "danger")
-            self.assertEqual(len(receiver.records), 4, "默认只直接重试明确失败的 Picking")
-
-            risk_confirmation = order.action_ginlong_api04()
-            self.assertEqual(risk_confirmation["res_model"], "ginlong.api.callback.confirmation")
-            risk_wizard = self.env["ginlong.api.callback.confirmation"].browse(risk_confirmation["res_id"])
-            self.assertTrue(risk_wizard.has_unknown)
-            self.assertEqual(len(receiver.records), 4, "未知结果未获确认前不得重发")
-            risk_wizard.confirm_unknown = True
-            confirmed = risk_wizard.action_confirm()
-            self.assertEqual(confirmed["params"]["type"], "success")
-            self.assertEqual(len(receiver.records), 5)
+            self.assertEqual(retry_result["params"]["type"], "success")
+            self.assertEqual(len(receiver.records), 5, "明确确认后重试失败及未知 Picking，跳过成功 Picking")
         finally:
             receiver.close()
 
@@ -2749,7 +2740,7 @@ class TestGinlongAPI(TransactionCase):
         log = self.env["world.depot.api.log"].search([("request_path", "=", endpoint)], order="id desc", limit=1)
         logs = self.env["world.depot.api.log"].search([("request_path", "=", endpoint)], order="id")
         self.assertEqual(len(logs), 4)
-        self.assertTrue(any("取消回传" in (message.body or "") for message in order.message_ids))
+        self.assertTrue(any("不重复回传" in (message.body or "") for message in order.message_ids))
         self.assertTrue(all(row.success for row in logs))
         self.assertEqual(
             {row.source_record.id for row in logs},
@@ -4342,8 +4333,8 @@ class TestGinlongAPI(TransactionCase):
                 ]).unlink()
                 cr.commit()
 
-    def test_all_five_callbacks_send_real_http_and_keep_api10_unchanged(self):
-        """验证 API02/04/06/08 的用户确认行为，且 API10 保持既有实现。"""
+    def test_all_five_callbacks_share_two_button_repeat_confirmation(self):
+        """通过本地真实 HTTP 验证五个回传接口的确认、取消及重复发送。"""
         receiver = _LocalGinlongReceiver()
         suffix = uuid.uuid4().hex[:10]
         params = self.env["ir.config_parameter"].sudo()
@@ -4390,36 +4381,43 @@ class TestGinlongAPI(TransactionCase):
             ("API10", count_order, "action_ginlong_api10"),
         ]
         try:
+            confirmation_view = self.env.ref("ginlong_apis.view_ginlong_callback_confirmation_form")
+            self.assertNotIn("confirm_unknown", confirmation_view.arch_db)
+            self.assertIn('string="确定重复回传"', confirmation_view.arch_db)
+            self.assertIn('string="不重复回传"', confirmation_view.arch_db)
+            self.assertNotIn('string="取消"', confirmation_view.arch_db)
             for api_code, order, method_name in callback_specs:
                 endpoint = receiver.url + "/%s" % api_code
                 params.set_param("ginlong_apis.%s_callback_url" % api_code.lower(), endpoint)
                 first = getattr(order, method_name)()
-                second = getattr(order, method_name)()
                 self.assertEqual(first["params"]["type"], "success")
-                if api_code in {"API02", "API04", "API06", "API08"}:
-                    self.assertEqual(second["res_model"], "ginlong.api.callback.confirmation")
-                    wizard = self.env["ginlong.api.callback.confirmation"].browse(second["res_id"])
-                    if api_code in {"API04", "API06"}:
-                        wizard.action_cancel()
-                    else:
-                        wizard.action_confirm()
-                    third = getattr(order, method_name)()
-                    self.assertEqual(third["res_model"], "ginlong.api.callback.confirmation")
-                    wizard = self.env["ginlong.api.callback.confirmation"].browse(third["res_id"])
-                    if api_code in {"API02", "API08"}:
-                        wizard.action_cancel()
-                    else:
-                        wizard.action_confirm()
-                else:
-                    # API10 不属于本次变更，保持原有按钮行为。
-                    self.assertEqual(second["params"]["type"], "success")
+                after_first = len(receiver.records)
+                second = getattr(order, method_name)()
+                self.assertEqual(second["res_model"], "ginlong.api.callback.confirmation", api_code)
+                wizard = self.env["ginlong.api.callback.confirmation"].browse(second["res_id"])
+                self.assertEqual(wizard.api_code, api_code)
+                self.assertTrue(wizard.has_succeeded)
+                self.assertFalse(wizard.has_unknown)
+                self.assertEqual(len(receiver.records), after_first, "弹窗打开时不能发送 HTTP")
+                no_repeat = wizard.action_cancel()
+                self.assertEqual(no_repeat["params"]["type"], "warning")
+                self.assertEqual(len(receiver.records), after_first, "选择不重复回传必须零发送")
+
+                third = getattr(order, method_name)()
+                self.assertEqual(third["res_model"], "ginlong.api.callback.confirmation", api_code)
+                repeated_wizard = self.env["ginlong.api.callback.confirmation"].browse(third["res_id"])
+                repeated = repeated_wizard.action_confirm()
+                self.assertEqual(repeated["params"]["type"], "success")
+                self.assertEqual(len(receiver.records), after_first + 1, "明确确认必须真实重发一次")
+                repeated_wizard.action_confirm()
+                self.assertEqual(len(receiver.records), after_first + 1, "同一确认重复点击不得二次发送")
 
             received_counts = {}
             for received_record in receiver.records:
                 received_counts[received_record["path"].strip("/")] = (
                     received_counts.get(received_record["path"].strip("/"), 0) + 1
                 )
-            self.assertEqual(len(receiver.records), 9, received_counts)
+            self.assertEqual(len(receiver.records), 10, received_counts)
             received = {}
             for record in receiver.records:
                 self.assertEqual(record["headers"].get("Content-Type"), "application/json")
@@ -4441,34 +4439,104 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(received["API10"][0]["body"]["action"], "Add")
             self.assertEqual(received["API10"][0]["body"]["snList"][0]["productSN"], "HTTP-COUNT-SN-%s" % suffix)
 
-            # API10 仍按原实现每次按钮点击各写一条日志；第二次调用不增加外发 HTTP。
+            # 每次实际发送都追加 API Log 和独立 Event；不重复回传的确认不写 HTTP Log。
             expected_logs = {"API02": 2, "API04": 2, "API06": 2, "API08": 2, "API10": 2}
             for api_code, order, _method_name in callback_specs:
                 endpoint = receiver.url + "/%s" % api_code
                 logs = self.env["world.depot.api.log"].search([("request_path", "=", endpoint)], order="id")
                 self.assertEqual(len(logs), expected_logs[api_code], api_code)
-                if api_code in {"API02", "API04", "API06", "API08"}:
-                    self.assertTrue(all(row.success for row in logs), api_code)
-                    if api_code == "API04":
-                        self.assertEqual(logs[0].source_record, inbound_picking)
-                    else:
-                        self.assertTrue(all(row.source_record == order for row in logs), api_code)
-                    self.assertTrue(all(row.ginlong_idempotency_id for row in logs), api_code)
-                    events = logs.mapped("ginlong_idempotency_id")
-                    self.assertEqual(len(events), expected_logs[api_code], api_code)
-                    self.assertTrue(all(event.state == "succeeded" for event in events), api_code)
-                    self.assertEqual(
-                        len(events.filtered("parent_event_id")),
-                        1,
-                        api_code,
-                    )
+                self.assertTrue(all(row.success for row in logs), api_code)
+                if api_code == "API04":
+                    self.assertTrue(all(row.source_record == inbound_picking for row in logs))
                 else:
-                    self.assertTrue(all(row.source_record == count_order for row in logs), api_code)
+                    self.assertTrue(all(row.source_record == order for row in logs), api_code)
+                self.assertTrue(all(row.ginlong_idempotency_id for row in logs), api_code)
+                events = logs.mapped("ginlong_idempotency_id")
+                self.assertEqual(len(events), expected_logs[api_code], api_code)
+                self.assertTrue(all(event.state == "succeeded" for event in events), api_code)
+                self.assertEqual(len(events.filtered("parent_event_id")), 1, api_code)
         finally:
             receiver.close()
 
-    def test_outbound_timeout_requires_risk_confirmation_then_success_requires_repeat_confirmation(self):
-        """真实 loopback 验证未知结果和成功重复回传都需确认且确认后实际发送。"""
+    def test_api10_legacy_unknown_log_requires_confirmation_and_retries_real_http(self):
+        """验证 API10 升级前的超时日志按未知结果提示并通过按钮实际重发。"""
+        receiver = _LocalGinlongReceiver()
+        suffix = uuid.uuid4().hex[:10]
+        order = self.env["world.depot.stocktake.order"].create({
+            "count_order_no": "API10-LEGACY-UNKNOWN-%s" % suffix,
+            "project_id": self.project.id,
+            "owner_code": "OWNER-01",
+            "warehouse_code": self.warehouse.code,
+            "ginlong_api10_action": "Add",
+        })
+        self.env["world.depot.stocktake.result"].create({
+            "order_id": order.id,
+            "product_id": self.product.id,
+            "product_code": self.product.ginlong_product_code,
+            "product_name": self.product.name,
+            "specification_model": "GL-MODEL-1",
+            "serial_number": "API10-LEGACY-SN-%s" % suffix,
+            "quantity": 1,
+            "pallet_code": "API10-LEGACY-PALLET-%s" % suffix,
+            "operator_id": self.env.user.id,
+            "operation_time": fields.Datetime.now(),
+            "ginlong_operator_code": "legacy.counter",
+            "ginlong_callback_selected": True,
+        })
+        endpoint = receiver.url + "/API/WMS_JSON/TPL_Stocktaking_Completed"
+        self.env["ir.config_parameter"].sudo().set_param("ginlong_apis.api10_callback_url", endpoint)
+        payload = ginlong_callbacks._build_payload("API10", order)
+        ginlong_callbacks._write_api_log(
+            order, "API10", endpoint, payload, "", None,
+            "HTTPConnectionPool: ConnectTimeoutError: connection timed out",
+            source_record=order,
+        )
+        old_log = self.env["world.depot.api.log"].search([
+            ("request_path", "=", endpoint),
+            ("ginlong_api_code", "=", "API10"),
+        ], order="id desc", limit=1)
+        try:
+            confirmation = order.action_ginlong_api10()
+            self.assertEqual(confirmation["res_model"], "ginlong.api.callback.confirmation")
+            wizard = self.env["ginlong.api.callback.confirmation"].browse(confirmation["res_id"])
+            self.assertEqual(wizard.api_code, "API10")
+            self.assertTrue(wizard.has_unknown)
+            self.assertFalse(wizard.has_succeeded)
+            self.assertEqual(len(receiver.records), 0, "显示未知结果提示时不得自动发送")
+
+            result = wizard.action_confirm()
+            self.assertEqual(result["params"]["type"], "success")
+            self.assertEqual(len(receiver.records), 1)
+            self.assertEqual(receiver.records[0]["body"], payload)
+            self.assertEqual(receiver.records[0]["headers"].get("Content-Type"), "application/json")
+            wizard.action_confirm()
+            self.assertEqual(len(receiver.records), 1, "重复提交同一向导不能再次发送")
+        finally:
+            receiver.close()
+
+        old_log.invalidate_recordset()
+        self.assertFalse(old_log.ginlong_idempotency_id)
+        logs = self.env["world.depot.api.log"].search([
+            ("request_path", "=", endpoint),
+            ("ginlong_api_code", "=", "API10"),
+        ], order="id")
+        self.assertEqual(len(logs), 2)
+        self.assertEqual(logs[0], old_log)
+        self.assertFalse(logs[0].success)
+        self.assertTrue(logs[1].success)
+        self.assertTrue(logs[1].ginlong_idempotency_id)
+        events = self.env["ginlong.api.idempotency"].search([
+            ("api_code", "=", "API10"),
+            ("stable_event_key", "=", idempotency.callback_event_identity(
+                "API10", payload, ginlong_callbacks._callback_context(order, "API10"),
+            )[0]),
+        ], order="id")
+        self.assertEqual([event.state for event in events], ["unknown", "succeeded"])
+        self.assertEqual(events[0].legacy_api_log_id, old_log)
+        self.assertEqual(events[1].parent_event_id, events[0])
+
+    def test_outbound_timeout_uses_single_explicit_repeat_confirmation(self):
+        """真实 loopback 验证未知与成功回传都用同一确认按钮实际重发。"""
         receiver = _LocalGinlongReceiver(responses=[
             (200, {"returnStatus": "Y", "exceptionInfo": "OK", "operationTime": "2026-11-19 12:00:00"}, 0.5),
         ])
@@ -4493,8 +4561,8 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(unknown_confirmation["res_model"], "ginlong.api.callback.confirmation")
             wizard = self.env["ginlong.api.callback.confirmation"].browse(unknown_confirmation["res_id"])
             self.assertTrue(wizard.has_unknown)
+            self.assertFalse(wizard.has_succeeded)
             self.assertEqual(len(receiver.records), 1)
-            wizard.confirm_unknown = True
             retry_result = wizard.action_confirm()
             self.assertEqual(retry_result["params"]["type"], "success")
             self.assertEqual(len(receiver.records), 2)
@@ -4503,6 +4571,7 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(repeat_confirmation["res_model"], "ginlong.api.callback.confirmation")
             self.assertEqual(len(receiver.records), 2)
             repeat_wizard = self.env["ginlong.api.callback.confirmation"].browse(repeat_confirmation["res_id"])
+            self.assertTrue(repeat_wizard.has_succeeded)
             repeat_wizard.scope = "all"
             repeated_result = repeat_wizard.action_confirm()
             self.assertEqual(repeated_result["params"]["type"], "success")
@@ -7874,18 +7943,16 @@ class TestGinlongHttpAPI(HttpCase):
             })
             self.assertEqual(len(callback_logs), 6)
             self.assertTrue(all(log.success for log in callback_logs))
-            idempotent_callback_logs = callback_logs.filtered(
-                lambda log: log.ginlong_api_code in {"API02", "API04", "API06", "API08"}
-            )
-            self.assertEqual(len(idempotent_callback_logs), 5)
+            idempotent_callback_logs = callback_logs
+            self.assertEqual(len(idempotent_callback_logs), 6)
             self.assertTrue(all(log.ginlong_idempotency_id for log in idempotent_callback_logs))
             self.assertTrue(all(
                 log.ginlong_idempotency_id.state == "succeeded"
                 for log in idempotent_callback_logs
             ))
-            self.assertFalse(
+            self.assertTrue(
                 callback_logs.filtered(lambda log: log.ginlong_api_code == "API10").ginlong_idempotency_id,
-                "API10 既有行为不纳入 API02/04/06/08 重复回传机制",
+                "API10 回传日志关联统一回传 Event",
             )
             self.assertEqual(inbound.ginlong_api02_last_success, True)
             self.assertEqual(inbound.ginlong_api04_last_success, True)
