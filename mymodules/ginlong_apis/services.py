@@ -572,26 +572,15 @@ def api01(env, api_user, payload):
         order = _find_one_by_reference(order_model, project, payload["inboundOrderNo"], "Inbound order")
     details = payload.get("details")
     lines = []
-    product_line_by_code = {}
     products_by_code = {}
+    details_quantity_by_code = {}
     for index, detail in enumerate(details or []):
-        product_name = detail["productName"]
         product = _find_product(env, detail["productCode"], payload["owner"])
         products_by_code[detail["productCode"]] = product
         quantity = _number(detail["quantity"], "API01 details[%s].quantity" % index)
-        nested_product = {
-            "product_id": product.id,
-            "quantity": quantity,
-            "ginlong_product_code": detail["productCode"],
-            "ginlong_product_name": product_name,
-            "ginlong_specification_model": detail["specificationModel"],
-        }
-        lines.append((0, 0, {
-            # 保持现有入库单三级明细分组，由 WMS 自身默认值和计算方法处理待执行订单。
-            "pallets": 1.0,
-            "inbound_order_product_pallet_ids": [(0, 0, nested_product)],
-        }))
-        product_line_by_code.setdefault(detail["productCode"], []).append(index)
+        details_quantity_by_code[detail["productCode"]] = (
+            details_quantity_by_code.get(detail["productCode"], 0.0) + quantity
+        )
 
     # 非保税 Add 的 snList 不是业务数据；不解析、不保存，也不让它形成 Order 子记录。
     # Edit 维持原有本地兼容行为，保税 Add 则允许原材料只提交产品总量。
@@ -605,29 +594,82 @@ def api01(env, api_user, payload):
         )
     else:
         validated_sn_by_code = {}
-    serial_values = [[] for _detail in (details or [])]
-    for serial_product_code, serial_records in validated_sn_by_code.items():
-        target_lines = product_line_by_code.get(serial_product_code, [])
-        if not target_lines:
-            continue
-        # V3.2 的 SN 行只有 productCode，没有明细行 ID；同码分行时归入首个匹配行，汇总校验仍按产品编码执行。
-        target_line = target_lines[0]
-        for index, serial in enumerate(serial_records):
-            serial_number = serial["productSN"]
-            serial_quantity = serial["quantity"]
-            serial_vals = {
-                "serial_number": serial_number,
-                "quantity": _number(serial_quantity, "API01 snList[%s].quantity" % index),
-                "ginlong_quantity": _number(serial_quantity, "API01 snList[%s].quantity" % index),
-                "ginlong_product_code": serial_product_code,
-                "ginlong_pallet_code": serial.get("palletCode") or False,
-                "ginlong_product_name": serial.get("productName") or serial.get("name") or False,
-                "ginlong_specification_model": serial.get("specificationModel") or False,
-            }
-            serial_values[target_line].append((0, 0, serial_vals))
+    if process_forecast_sn:
+        # 锦浪预报直接落在现有“托盘头→托盘产品行”结构；SN 不再另存到独立子表或原始 JSON。
+        pallets_by_code = {}
+        products_with_allocations = set()
+        for product_code, serial_records in validated_sn_by_code.items():
+            product = products_by_code[product_code]
+            products_with_allocations.add(product_code)
+            for index, serial in enumerate(serial_records):
+                pallet_code = serial["palletCode"]
+                pallet_products = pallets_by_code.setdefault(pallet_code, {})
+                quantity = _number(serial["quantity"], "API01 snList[%s].quantity" % index)
+                if product.tracking == "serial":
+                    # 一个真实 SN 是一条订单产品行，完整保留原字符串且数量为 1。
+                    pallet_products.setdefault(product.id, []).append({
+                        "product_id": product.id,
+                        "quantity": quantity,
+                        "serial_number": serial["productSN"],
+                    })
+                else:
+                    # 非 SN 原材料按“托盘+产品”合计，productSN 作为原始预报标识保存。
+                    aggregate_key = (product.id, serial["productSN"])
+                    if aggregate_key not in pallet_products:
+                        pallet_products[aggregate_key] = {
+                            "product_id": product.id,
+                            "quantity": 0.0,
+                            "serial_number": serial["productSN"],
+                        }
+                    pallet_products[aggregate_key]["quantity"] += quantity
 
-    for index, line in enumerate(lines):
-        line[2]["product_serial_number_ids"] = serial_values[index]
+        for pallet_code, pallet_products in pallets_by_code.items():
+            # 同一 palletCode 下可有多个产品；一个 SN 产品也可占多条独立序列号行。
+            nested_rows = []
+            seen_products = set()
+            for product_rows in pallet_products.values():
+                rows = product_rows if isinstance(product_rows, list) else [product_rows]
+                for row in rows:
+                    nested_rows.append((0, 0, row))
+                    seen_products.add(row["product_id"])
+            lines.append((0, 0, {
+                "pallet_no": pallet_code,
+                "pallets": 1.0,
+                "is_serial_tracked": any(
+                    products_by_code[code].tracking == "serial"
+                    for code in products_by_code
+                    if products_by_code[code].id in seen_products
+                ),
+                "inbound_order_product_pallet_ids": nested_rows,
+            }))
+
+        # 业务允许保税原材料只报订单总量；未分托的产品沿用普通订单明细，不虚构托盘码。
+        unallocated_products = [
+            (code, product) for code, product in products_by_code.items()
+            if product.tracking != "serial" and code not in products_with_allocations
+        ]
+        for product_code, product in unallocated_products:
+            nested_quantity = details_quantity_by_code[product_code]
+            lines.append((0, 0, {
+                "pallets": 1.0,
+                "is_serial_tracked": False,
+                "inbound_order_product_pallet_ids": [(0, 0, {
+                    "product_id": product.id,
+                    "quantity": nested_quantity,
+                })],
+            }))
+    else:
+        # 非保税订单的 snList 不参与业务处理，保留原有按 details 建立普通订单明细的方式。
+        for detail in details or []:
+            product = products_by_code[detail["productCode"]]
+            lines.append((0, 0, {
+                "pallets": 1.0,
+                "is_serial_tracked": product.tracking == "serial",
+                "inbound_order_product_pallet_ids": [(0, 0, {
+                    "product_id": product.id,
+                    "quantity": _number(detail["quantity"], "API01 details.quantity"),
+                })],
+            }))
 
     order_values = {
         "project": project.id,
@@ -642,8 +684,6 @@ def api01(env, api_user, payload):
     }
     if details is not None:
         order_values["inbound_order_product_ids"] = [(5, 0, 0)] + lines
-    if sn_list is not None:
-        order_values["ginlong_sn_list_json"] = json.dumps(sn_list, ensure_ascii=False)
     if action == "CREATE":
         order_values["inbound_order_product_ids"] = lines
         order = order_model.sudo().create(order_values)

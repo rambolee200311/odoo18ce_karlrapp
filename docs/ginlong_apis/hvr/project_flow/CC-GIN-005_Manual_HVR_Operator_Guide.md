@@ -48,11 +48,11 @@
 
 | 顺序 | 页面和操作 | 预期结果 |
 |---:|---|---|
-| 1 | API01 创建入库订单后，在 WorldDepot → Inbound → Orders 打开该订单。检查业务指令和 SN/托盘预报。 | 状态仍为未完成仓库作业；没有 Picking、Lot、实际 Package 或库存变化。 |
+| 1 | API01 创建入库订单后，在 WorldDepot → Inbound → Orders 打开该订单。Products 页签核对每行 Pallet No、托盘数和产品汇总；打开托盘行，在 Products of A Pallet 中逐行核对产品、数量及 Serial Number。 | SN 管理产品每个 SN 是一条数量为 1 的子行；原材料按托盘+产品显示汇总数量。此时没有 Picking、Lot、实际 Package 或库存变化。 |
 | 2 | 进入订单 Ginlong 回传数据页，点击“回传锦浪：收货确认”。 | 订单 status=planning 时 Mock 收到 API02 receiptConfirmed=N，返回 Y/OK；库存不变。 |
 | 3 | 在同一订单执行现有“收货确认”操作，核对状态及 Chatter 操作日志；随后再次进入 Ginlong 回传数据页并点击 API02 按钮。 | status 为 arrive/inbound；Mock 收到 receiptConfirmed=Y；仍没有已过账库存。 |
 | 4 | 在订单 Main 页将 Arrival Date 设为 Order Date（允许相同），Container No 可以留空；保存、确认订单。Picking Type 选择 Receipts，只点击一次 Create Receipt。 | 只生成该入库订单的一张 Incoming Picking。 |
-| 5 | 在 Incoming Picking 实际 Operations 中录入三托盘作业：PALLET-001：FG SN-001/002 各1、SF SN-001 数量1、RAW 5；PALLET-002：FG SN-003 数量1、RAW 4；PALLET-003：FG SN-004 数量1、SF SN-002 数量1、RAW 3。保存后核对实际数量、Lot/SN、owner 与 Package，再 Validate 这一张 Picking。 | 唯一 Incoming Picking Done；库存首次改变为 FG4/SF2/RAW12。API01 预报不创建这些实际库存对象。 |
+| 5 | Receipt 直接读取 API01 已保存的订单托盘及产品子行，自动建立三托盘作业行：PALLET-001：FG SN-001/002 各1、SF SN-001 数量1、RAW 5；PALLET-002：FG SN-003 数量1、RAW 4；PALLET-003：FG SN-004 数量1、SF SN-002 数量1、RAW 3。对照现场实物检查；如有差异，只按实际收货修正。保存后核对实际数量、Lot/SN、owner 与 Package，再 Validate 这一张 Picking。 | 唯一 Incoming Picking Done；库存首次改变为 FG4/SF2/RAW12。API01 预报不会在接收时改库存；Receipt 创建后仍未过账。 |
 | 6 | 回到入库订单 Ginlong 回传数据页，点击“回传锦浪：入库完成”。 | 系统自动按订单找到 Done/Incoming Picking；Mock 收到实际 SN、非 SN productCode 和托盘数量；API04 不改库存。 |
 | 7 | 发送 API09 入库后查询。 | 目标库存仍为 FG4/SF2/RAW12。 |
 | 8 | 发送 API03 出库指令。进入 WorldDepot → Outbound → Orders 打开出库订单。为两个成品明细分别保存来源托盘前缀：SN-003 对应 HVR28-PALLET-002，SN-001 对应 HVR28-PALLET-001；原材料 4 对应 HVR28-PALLET-002。 | 出库订单使用同一 owner、warehouse、product variants 与项目；API03 本身不创建 Picking、reserve 或库存变化。 |

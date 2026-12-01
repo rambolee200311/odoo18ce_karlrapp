@@ -2,7 +2,7 @@
 {
     'name': 'Ginlong APIs',
     'summary': 'Ginlong API integration for World Depot',
-    'version': '18.0.2.0.62',
+    'version': '18.0.2.0.64',
     'category': 'Inventory/Inventory',
     'depends': ['worlddepot'],
     'data': [

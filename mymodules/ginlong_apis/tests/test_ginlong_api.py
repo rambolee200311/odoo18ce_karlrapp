@@ -582,8 +582,8 @@ class TestGinlongAPI(TransactionCase):
             if incoming:
                 self.assertEqual(picking.ginlong_actual_inbound_operator_id, self.env.user)
         return picking, product
-    def test_api01_maps_order_pallet_product_and_serial_without_execution(self):
-        """验证 API01 映射入库单、托盘、产品及 SN，且不创建实际执行记录。"""
+    def test_api01_maps_order_three_tier_forecast_without_execution(self):
+        """验证 API01 将托盘和完整 SN 写入订单三级明细且不创建库存对象。"""
         result = services.api01(self.env, self.api_user, self._api01())
         self.assertTrue(result["success"])
         order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
@@ -594,25 +594,28 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(order.ginlong_business_type, "保税_海外收货入库")
         self.assertEqual(order.remark, "inbound local simulation")
         self.assertEqual(len(order.inbound_order_product_ids), 1)
-        line = order.inbound_order_product_ids
-        product_row = line.inbound_order_product_pallet_ids
-        self.assertEqual(product_row.product_id, self.product)
-        self.assertEqual(product_row.quantity, 12)
-        self.assertEqual(product_row.ginlong_product_name, "Ginlong module name")
-        self.assertEqual(product_row.ginlong_specification_model, "GL-MODEL-1")
-        serials = line.product_serial_number_ids
-        self.assertEqual(len(serials), 12)
-        self.assertEqual(set(serials.mapped("serial_number")), {
+        pallet = order.inbound_order_product_ids
+        self.assertEqual(pallet.pallet_no, "GL-PALLET-01")
+        self.assertEqual(pallet.pallets, 1.0)
+        product_rows = pallet.inbound_order_product_pallet_ids
+        self.assertEqual(len(product_rows), 12)
+        self.assertEqual(set(product_rows.mapped("product_id")), {self.product})
+        self.assertEqual(sum(product_rows.mapped("quantity")), 12)
+        self.assertEqual(set(product_rows.mapped("quantity")), {1.0})
+        self.assertEqual(set(product_rows.mapped("serial_number")), {
             "GINLONG-IN-001-SN-%02d" % serial_index for serial_index in range(1, 13)
         })
-        self.assertEqual(set(serials.mapped("quantity")), {1.0})
-        self.assertEqual(set(serials.mapped("ginlong_quantity")), {1.0})
-        self.assertEqual(set(serials.mapped("ginlong_pallet_code")), {"GL-PALLET-01"})
-        self.assertEqual(set(serials.mapped("ginlong_product_code")), {self.product.ginlong_product_code})
-        self.assertEqual(set(serials.mapped("ginlong_product_name")), {"Ginlong module name"})
-        self.assertEqual(set(serials.mapped("ginlong_specification_model")), {"GL-MODEL-1"})
+        self.assertFalse(order.ginlong_sn_list_json, "新单不重复保存原始 snList JSON")
+        self.assertFalse(pallet.product_serial_number_ids, "API01 不再写入旧的独立 SN 子表")
+        self.assertEqual(order.pallets, 1.0)
+        self.assertEqual(pallet.quantity, 12.0)
         self.assertFalse(order.stock_picking_id)
         self.assertFalse(self.env["stock.picking"].search([("inbound_order_id", "=", order.id)]))
+        self.assertFalse(self.env["stock.quant.package"].search([("name", "=", "GL-PALLET-01")]))
+        self.assertFalse(self.env["stock.lot"].search([
+            ("name", "in", product_rows.mapped("serial_number")),
+            ("product_id", "=", self.product.id),
+        ]))
 
         delete_payload = {
             "owner": "OWNER-01", "action": "Del", "inboundOrderNo": order.reference,
@@ -622,7 +625,11 @@ class TestGinlongAPI(TransactionCase):
         self.assertTrue(order.exists())
         self.assertEqual(order.state, "cancel")
         self.assertEqual(len(order.inbound_order_product_ids), 1)
-        self.assertEqual(len(order.inbound_order_product_ids.product_serial_number_ids), 12)
+        self.assertEqual(len(order.inbound_order_product_ids.inbound_order_product_pallet_ids), 12)
+        self.assertEqual(
+            set(order.inbound_order_product_ids.inbound_order_product_pallet_ids.mapped("serial_number")),
+            {"GINLONG-IN-001-SN-%02d" % serial_index for serial_index in range(1, 13)},
+        )
         with self.assertRaises(ginlong_errors.GinlongAPIError) as repeated_delete:
             services.api01(self.env, self.api_user, delete_payload)
         self.assertEqual(repeated_delete.exception.error_code, "BUS01")
@@ -688,6 +695,293 @@ class TestGinlongAPI(TransactionCase):
         self.assertTrue(lot, "缺少 Container No 时批次名称应使用订单编号保持可追溯")
         self.assertEqual(picking.move_line_ids.mapped("lot_id"), lot)
         self.assertEqual(sum(picking.move_line_ids.mapped("quantity")), 2)
+
+    def test_api01_real_forecast_flows_to_one_receipt_and_api04(self):
+        """用锦浪实际报文验证 SN、原材料和托盘预报进入单张 Receipt。"""
+        owner_code = "2110"
+        owner = self.env["res.partner"].with_context(active_test=False).search([
+            ("ginlong_owner_code", "=", owner_code),
+        ], limit=1)
+        if not owner:
+            owner = self.env["res.partner"].create({
+                "name": owner_code,
+                "is_company": True,
+                "ginlong_owner_code": owner_code,
+            })
+
+        # 测试订单使用独立项目与业务号；不触碰用户提供的实际订单或历史 Picking。
+        project = self.project.copy({
+            "name": "Ginlong Receipt Forecast %s" % uuid.uuid4().hex[:8],
+            "owner": owner.id,
+        })
+        api_user = self.env["world.depot.api.user"].create({
+            "user_id": self.api_user.user_id.id,
+            "project": project.id,
+        })
+
+        def get_product(product_code, product_name, specification, product_form):
+            """复用货主产品；仅在测试库缺失时按 API07 建立所需产品。"""
+            product = self.env["product.product"].with_context(active_test=False).search([
+                ("ginlong_owner_code", "=", owner_code),
+                ("ginlong_product_code", "=", product_code),
+            ], limit=1)
+            if product:
+                return product
+            result = services.api07(self.env, api_user, {
+                "owner": owner_code,
+                "productCode": product_code,
+                "productName": product_name,
+                "specificationModel": specification,
+                "unit": "台",
+                "productForm": product_form,
+                "weight": 0,
+                "length": 0,
+                "width": 0,
+                "height": 0,
+            })
+            return self.env["product.product"].browse(result["data"]["id"])
+
+        finished_code = "024301110073"
+        finished_name = (
+            "Solis第6代工商并网三相100KW10路MPPT常压电网有液晶逆变器"
+            "M0215EU+AAAA+AAAA+DRM功能+AFCI功能+AAAA+PLC功能+AAAA+AAAA+AAAA+交流开关+AAAA+主从防逆流功能"
+        )
+        finished_spec = (
+            "S6-GC100K-M0215EU+AAAA+AAAA+DRMI+AFCI+AAAA+PLCI+AAAA+AAAA+AAAA+ACSW+AAAA+MSPM+Y001"
+        )
+        finished = get_product(finished_code, finished_name, finished_spec, "成品")
+        raw_code = "GINLONG-RECEIPT-RAW-%s" % uuid.uuid4().hex[:8]
+        raw = get_product(raw_code, "Ginlong receipt raw material", "RAW-MODEL", "原材料")
+        semi_code = "GINLONG-RECEIPT-SEMI-%s" % uuid.uuid4().hex[:8]
+        semi = get_product(semi_code, "Ginlong receipt semi-finished", "SEMI-MODEL", "半成品")
+        self.assertEqual(finished.tracking, "serial")
+        self.assertEqual(raw.tracking, "none")
+        self.assertEqual(semi.tracking, "serial")
+
+        pallet_1 = "CPTP2611250552_1"
+        pallet_2 = "CPTP2611250552_2-%s" % uuid.uuid4().hex[:6]
+        pallet_3 = "CPTP2611250552_3-%s" % uuid.uuid4().hex[:6]
+        finished_sns = [
+            "10052B026B140008,MFA2611166,2,024301110073,M02-10",
+            "10052B026B140005,MFA2611166,2,024301110073,M02-10",
+            "10052B026B140003,MFA2611166,2,024301110073,M02-10",
+        ]
+        order_no = "IN26120100009-TEST-%s" % uuid.uuid4().hex[:8]
+        payload = {
+            "owner": owner_code,
+            "action": "Add",
+            "inboundOrderNo": order_no,
+            "warehouse": "8010",
+            "businessType": "保税_海外收货入库",
+            "remark": "",
+            "details": [
+                {
+                    "productCode": finished_code,
+                    "productName": finished_name,
+                    "specificationModel": finished_spec,
+                    "quantity": 3.0,
+                },
+                {
+                    "productCode": raw_code,
+                    "productName": raw.name,
+                    "specificationModel": "RAW-MODEL",
+                    "quantity": 9.0,
+                },
+                {
+                    "productCode": semi_code,
+                    "productName": semi.name,
+                    "specificationModel": "SEMI-MODEL",
+                    "quantity": 2.0,
+                },
+            ],
+            "snList": [
+                {
+                    "productSN": serial_number,
+                    "quantity": 1.0,
+                    "palletCode": pallet_1,
+                    "productCode": finished_code,
+                    "productName": "",
+                    "specificationModel": "",
+                }
+                for serial_number in finished_sns
+            ] + [
+                {
+                    "productSN": raw_code,
+                    "quantity": quantity,
+                    "palletCode": pallet_code,
+                    "productCode": raw_code,
+                    "productName": raw.name,
+                    "specificationModel": "RAW-MODEL",
+                }
+                for pallet_code, quantity in ((pallet_1, 5.0), (pallet_2, 3.0), (pallet_3, 1.0))
+            ] + [
+                {
+                    "productSN": serial_number,
+                    "quantity": 1.0,
+                    "palletCode": pallet_code,
+                    "productCode": semi_code,
+                    "productName": semi.name,
+                    "specificationModel": "SEMI-MODEL",
+                }
+                for serial_number, pallet_code in (
+                    ("GINLONG-RECEIPT-SEMI-SN-001", pallet_2),
+                    ("GINLONG-RECEIPT-SEMI-SN-002", pallet_3),
+                )
+            ],
+        }
+
+        result = services.api01(self.env, api_user, payload)
+        order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
+        order_pallets = order.inbound_order_product_ids
+        forecast_rows = order_pallets.mapped("inbound_order_product_pallet_ids")
+        self.assertEqual(len(order_pallets), 3)
+        self.assertEqual(set(order_pallets.mapped("pallet_no")), {pallet_1, pallet_2, pallet_3})
+        self.assertEqual(set(order_pallets.mapped("pallets")), {1.0})
+        self.assertEqual(len(forecast_rows), 8)
+        self.assertEqual(set(forecast_rows.filtered(
+            lambda row: row.product_id == finished
+        ).mapped("serial_number")), set(finished_sns))
+        self.assertEqual(set(forecast_rows.filtered(
+            lambda row: row.product_id == semi
+        ).mapped("serial_number")), {
+            "GINLONG-RECEIPT-SEMI-SN-001", "GINLONG-RECEIPT-SEMI-SN-002",
+        })
+        self.assertEqual(set(forecast_rows.filtered(
+            lambda row: row.product_id == raw
+        ).mapped("serial_number")), {raw_code})
+        self.assertFalse(order.ginlong_sn_list_json)
+        self.assertFalse(order_pallets.product_serial_number_ids)
+        self.assertEqual(order.pallets, 3.0)
+        self.assertEqual(sum(order_pallets.mapped("quantity")), 14.0)
+        for pallet in order_pallets:
+            row_products = pallet.inbound_order_product_pallet_ids.mapped("product_id")
+            expected_product_count = 2
+            self.assertEqual(len(set(row_products.ids)), expected_product_count)
+            self.assertTrue(
+                pallet.product_description.count(finished.name) <= 1,
+                "同一产品的多条 SN 不得重复拼接到托盘描述",
+            )
+
+        detail_action = order.view_inbound_order_product_details()
+        detail_rows = self.env[detail_action["res_model"]].search(detail_action["domain"])
+        self.assertEqual(len(detail_rows), 6, "Product Detail 按托盘+产品汇总，而非按 SN 重复展示")
+        self.assertTrue(all(detail_rows.mapped("mixed")), "每个模拟托盘均包含两种产品")
+        self.assertEqual(sum(detail_rows.mapped("qty_subtotal")), 14.0)
+
+        product_ids = (finished | raw | semi).ids
+
+        def physical_quantities():
+            """返回测试货主在当前仓库的实物数量，包含所有 Lot 与 Package。"""
+            quants = self.env["stock.quant"].sudo().search([
+                ("product_id", "in", product_ids),
+                ("owner_id", "=", owner.id),
+                ("location_id", "child_of", project.warehouse.view_location_id.id),
+            ])
+            return {
+                product.id: sum(quants.filtered(
+                    lambda quant: quant.product_id == product
+                ).mapped("quantity"))
+                for product in (finished | raw | semi)
+            }
+
+        inventory_before_receipt = physical_quantities()
+        package_model = self.env["stock.quant.package"]
+        reused_package = package_model.search([("name", "=", pallet_1)], limit=1)
+        if not reused_package:
+            reused_package = package_model.create({
+                "name": pallet_1,
+                "package_use": "disposable",
+            })
+        order.write({
+            "a_date": fields.Date.today(),
+            "pick_type": self.warehouse.in_type_id.id,
+        })
+        order.action_confirm()
+        self.assertEqual(order.state, "confirm")
+        order.action_create_stock_picking()
+
+        picking = order.stock_picking_id
+        self.assertTrue(picking)
+        self.assertEqual(picking.state, "draft")
+        self.assertEqual(picking.picking_type_id.code, "incoming")
+        self.assertEqual(self.env["stock.picking"].search_count([
+            ("inbound_order_id", "=", order.id), ("state", "!=", "cancel"),
+        ]), 1, "API01 一个订单只能创建一张 Incoming Picking")
+        self.assertEqual(len(picking.move_ids), 3)
+        self.assertEqual(len(picking.move_line_ids), 8)
+        self.assertEqual(physical_quantities(), inventory_before_receipt,
+                         "创建 Receipt、Lot 和 Package 不得提前增加库存")
+
+        self.assertEqual(
+            self.env["stock.quant.package"].search_count([
+                ("name", "in", [pallet_1, pallet_2, pallet_3]),
+            ]),
+            3,
+        )
+        self.assertEqual(self.env["stock.lot"].search_count([
+            ("product_id", "in", (finished | semi).ids),
+            ("name", "in", finished_sns + [
+                "GINLONG-RECEIPT-SEMI-SN-001", "GINLONG-RECEIPT-SEMI-SN-002",
+            ]),
+        ]), 5)
+
+        actual_lines = picking.move_line_ids
+        actual_finished_lines = actual_lines.filtered(lambda line: line.product_id == finished)
+        self.assertEqual(set(actual_finished_lines.mapped("lot_id.name")), set(finished_sns))
+        self.assertEqual(set(actual_finished_lines.mapped("result_package_id.name")), {pallet_1})
+        self.assertTrue(all(line.quantity == 1.0 for line in actual_finished_lines))
+        actual_raw_lines = actual_lines.filtered(lambda line: line.product_id == raw)
+        self.assertFalse(actual_raw_lines.mapped("lot_id"), "非 SN 原材料不得创建虚假 Lot")
+        self.assertEqual({
+            line.result_package_id.name: line.quantity for line in actual_raw_lines
+        }, {pallet_1: 5.0, pallet_2: 3.0, pallet_3: 1.0})
+        self.assertEqual(
+            actual_finished_lines.mapped("result_package_id")[:1],
+            actual_raw_lines.filtered(lambda line: line.result_package_id.name == pallet_1)
+            .mapped("result_package_id"),
+            "同一托盘上的不同产品必须关联同一个 Package",
+        )
+        actual_semi_lines = actual_lines.filtered(lambda line: line.product_id == semi)
+        self.assertEqual(set(actual_semi_lines.mapped("lot_id.name")), {
+            "GINLONG-RECEIPT-SEMI-SN-001", "GINLONG-RECEIPT-SEMI-SN-002",
+        })
+        self.assertEqual(set(actual_semi_lines.mapped("result_package_id.name")), {
+            pallet_2, pallet_3,
+        })
+        self.assertEqual(set(actual_lines.mapped("result_package_id.name")), {
+            pallet_1, pallet_2, pallet_3,
+        })
+        self.assertEqual(set(self.env["stock.quant.package"].search([
+            ("name", "in", [pallet_1, pallet_2, pallet_3]),
+        ]).mapped("name")), {pallet_1, pallet_2, pallet_3})
+        self.assertTrue(all(
+            line.result_package_id == reused_package
+            for line in actual_lines.filtered(lambda line: line.result_package_id.name == pallet_1)
+        ), "已存在的 Ginlong palletCode Package 必须复用")
+
+        # Receipt 完成后 API04 必须直接从同一张实际 Picking 读取 SN、托盘及数量。
+        picking.action_confirm()
+        picking.move_ids.picked = True
+        picking.button_validate()
+        self.assertEqual(picking.state, "done")
+        self.assertEqual(sum(
+            physical_quantities()[product.id] - inventory_before_receipt[product.id]
+            for product in (finished | raw | semi)
+        ), 14.0)
+        api04_payload = ginlong_callbacks._api04_payload(order, picking)
+        actual_rows = {
+            (row["productCode"], row["productSN"], row["quantity"], row["palletCode"])
+            for row in api04_payload["snList"]
+        }
+        expected_rows = {
+            *((finished_code, serial_number, 1.0, pallet_1) for serial_number in finished_sns),
+            *((raw_code, raw_code, quantity, pallet_code)
+              for pallet_code, quantity in ((pallet_1, 5.0), (pallet_2, 3.0), (pallet_3, 1.0))),
+            (semi_code, "GINLONG-RECEIPT-SEMI-SN-001", 1.0, pallet_2),
+            (semi_code, "GINLONG-RECEIPT-SEMI-SN-002", 1.0, pallet_3),
+        }
+        self.assertEqual(actual_rows, expected_rows)
+        self.assertEqual(api04_payload["inboundOrderNo"], order_no)
 
     def test_api01_creates_owner_by_code_and_reuses_it_for_later_orders(self):
         """验证 API01 按货主编码自动建档并在后续订单中复用。"""
@@ -5683,7 +5977,11 @@ class TestGinlongHttpAPI(HttpCase):
         order = self.env["world.depot.inbound.order"].sudo().search([("reference", "=", valid_no)])
         self.assertEqual(len(order), 1)
         saved_products = order.inbound_order_product_ids.mapped("inbound_order_product_pallet_ids")
-        self.assertEqual(len(saved_products), 3)
+        self.assertEqual(len(order.inbound_order_product_ids), 3)
+        self.assertEqual(set(order.inbound_order_product_ids.mapped("pallet_no")), set(pallets))
+        self.assertEqual(set(order.inbound_order_product_ids.mapped("pallets")), {1.0})
+        self.assertEqual(order.pallets, 3.0)
+        self.assertEqual(len(saved_products), 15)
         self.assertEqual(sum(saved_products.filtered(
             lambda row: row.product_id == self.http_serial_product
         ).mapped("quantity")), 6)
@@ -5693,68 +5991,32 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(sum(saved_products.filtered(
             lambda row: row.product_id == self.http_product
         ).mapped("quantity")), 9)
-        serials_by_product = {
-            self.http_serial_product: order.inbound_order_product_ids.filtered(
-                lambda row: self.http_serial_product in row.inbound_order_product_pallet_ids.product_id
-            ).mapped("product_serial_number_ids"),
-            self.http_second_serial_product: order.inbound_order_product_ids.filtered(
-                lambda row: self.http_second_serial_product in row.inbound_order_product_pallet_ids.product_id
-            ).mapped("product_serial_number_ids"),
-            self.http_product: order.inbound_order_product_ids.filtered(
-                lambda row: self.http_product in row.inbound_order_product_pallet_ids.product_id
-            ).mapped("product_serial_number_ids"),
-        }
-        self.assertEqual(len(serials_by_product[self.http_serial_product]), 6)
-        self.assertEqual(len(serials_by_product[self.http_second_serial_product]), 6)
-        self.assertEqual(len(serials_by_product[self.http_product]), 3)
-        self.assertEqual(sum(serials_by_product[self.http_product].mapped("quantity")), 9)
-        self.assertEqual(set(serials_by_product[self.http_product].mapped("serial_number")), {
-            self.http_product.ginlong_product_code,
-        })
-        saved_serials = order.inbound_order_product_ids.mapped("product_serial_number_ids")
-        self.assertEqual(len(saved_serials), 15)
-        self.assertEqual(len(set(saved_serials.mapped("serial_number"))), 13)
-        self.assertEqual(set(saved_serials.mapped("quantity")), {1.0, 3.0})
-        self.assertEqual(set(saved_serials.mapped("ginlong_quantity")), {1.0, 3.0})
+        self.assertEqual(set(saved_products.filtered(
+            lambda row: row.product_id == self.http_product
+        ).mapped("serial_number")), {self.http_product.ginlong_product_code})
+        serial_rows = saved_products.filtered(
+            lambda row: row.product_id in (self.http_serial_product | self.http_second_serial_product)
+        )
+        self.assertEqual(len(serial_rows), 12)
+        self.assertEqual(set(serial_rows.mapped("quantity")), {1.0})
+        self.assertEqual(len(set(serial_rows.mapped("serial_number"))), 12)
         pallet_counts = {
-            pallet_code: len(saved_serials.filtered(lambda row: row.ginlong_pallet_code == pallet_code))
-            for pallet_code in set(saved_serials.mapped("ginlong_pallet_code"))
-        }
-        self.assertEqual(pallet_counts, {
-            pallets[0]: 5,
-            pallets[1]: 5,
-            pallets[2]: 5,
-        })
-        self.assertGreater(len(set(
-            serials_by_product[self.http_serial_product].mapped("ginlong_pallet_code")
-        )), 1)
-        self.assertTrue(all(
-            row.ginlong_product_code == self.http_serial_product.ginlong_product_code
-            for row in serials_by_product[self.http_serial_product]
-        ))
-        self.assertTrue(all(
-            row.ginlong_product_code == self.http_second_serial_product.ginlong_product_code
-            for row in serials_by_product[self.http_second_serial_product]
-        ))
-        self.assertTrue(all(
-            row.ginlong_product_code == self.http_product.ginlong_product_code
-            for row in serials_by_product[self.http_product]
-        ))
-        self.assertEqual(set(saved_serials.mapped("ginlong_pallet_code")), {
-            *pallets,
-        })
-        product_pallet_quantities = {
-            (product_code, pallet_code): sum(rows.filtered(
-                lambda row: row.ginlong_product_code == product_code
-                and row.ginlong_pallet_code == pallet_code
-            ).mapped("ginlong_quantity"))
-            for product_code in (
-                self.http_product.ginlong_product_code,
-                self.http_serial_product.ginlong_product_code,
-                self.http_second_serial_product.ginlong_product_code,
-            )
+            pallet_code: len(order.inbound_order_product_ids.filtered(
+                lambda row: row.pallet_no == pallet_code
+            ).mapped("inbound_order_product_pallet_ids"))
             for pallet_code in pallets
-            for rows in [saved_serials]
+        }
+        self.assertEqual(pallet_counts, {pallet_code: 5 for pallet_code in pallets})
+        product_pallet_quantities = {
+            (product.ginlong_product_code, pallet_code): sum(
+                order.inbound_order_product_ids.filtered(
+                    lambda header: header.pallet_no == pallet_code
+                ).mapped("inbound_order_product_pallet_ids").filtered(
+                    lambda row: row.product_id == product
+                ).mapped("quantity")
+            )
+            for product in (self.http_product, self.http_serial_product, self.http_second_serial_product)
+            for pallet_code in pallets
         }
         self.assertEqual(product_pallet_quantities, {
             (self.http_product.ginlong_product_code, pallet_code): 3 for pallet_code in pallets
@@ -5763,6 +6025,8 @@ class TestGinlongHttpAPI(HttpCase):
         } | {
             (self.http_second_serial_product.ginlong_product_code, pallet_code): 2 for pallet_code in pallets
         })
+        self.assertFalse(order.ginlong_sn_list_json)
+        self.assertFalse(order.inbound_order_product_ids.product_serial_number_ids)
 
         # 保税类型允许非 SN 原材料只提交订单总量，不要求虚构托盘分配。
         raw_no = marker + "-API01-SN-RAW-OMITTED"
@@ -5775,10 +6039,11 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(len(raw_order), 1)
         raw_product_rows = raw_order.inbound_order_product_ids.mapped("inbound_order_product_pallet_ids")
         self.assertEqual(sum(raw_product_rows.mapped("quantity")), 3)
+        self.assertFalse(any(raw_product_rows.mapped("serial_number")))
         self.assertFalse(raw_order.ginlong_sn_list_json)
         self.assertFalse(raw_order.inbound_order_product_ids.product_serial_number_ids)
 
-        # 明细含 SN 产品时，已提供的 SN 清单只需覆盖 SN 产品；原材料仍可仅保留总量。
+        # 明细含 SN 产品时，原材料仍可只保留订单总量；两类数据都落在三级订单明细。
         mixed_no = marker + "-API01-SN-RAW-OMITTED-MIXED"
         mixed_response = self._post_with_rate_reset(path, payload(
             mixed_no,
@@ -5791,10 +6056,14 @@ class TestGinlongHttpAPI(HttpCase):
             ("reference", "=", mixed_no),
         ])
         self.assertEqual(len(mixed_order), 1)
-        self.assertEqual(len(mixed_order.inbound_order_product_ids.product_serial_number_ids), 1)
-        self.assertFalse(mixed_order.inbound_order_product_ids.filtered(
-            lambda line: self.http_product in line.inbound_order_product_pallet_ids.product_id
-        ).product_serial_number_ids)
+        mixed_rows = mixed_order.inbound_order_product_ids.mapped("inbound_order_product_pallet_ids")
+        self.assertEqual(len(mixed_rows.filtered(lambda row: row.product_id == self.http_serial_product)), 1)
+        self.assertEqual(
+            mixed_rows.filtered(lambda row: row.product_id == self.http_serial_product).serial_number,
+            marker + "-MIXED-ONE-SN",
+        )
+        self.assertFalse(mixed_rows.filtered(lambda row: row.product_id == self.http_product).serial_number)
+        self.assertFalse(mixed_order.inbound_order_product_ids.product_serial_number_ids)
 
         bad_cases = [
             ("MISSING-LIST", [detail(self.http_serial_product, 2)], None, False, "SN清单缺失"),
@@ -6149,15 +6418,14 @@ class TestGinlongHttpAPI(HttpCase):
         first_order = self.env["world.depot.inbound.order"].sudo().search([
             ("reference", "=", first_no),
         ])
-        first_serials = first_order.inbound_order_product_ids.mapped("product_serial_number_ids")
+        first_serials = first_order.inbound_order_product_ids.mapped("inbound_order_product_pallet_ids")
         self.assertEqual(len(first_order), 1)
         self.assertEqual(len(first_serials), 2)
         self.assertEqual(set(first_serials.mapped("serial_number")), {shared_sn})
-        self.assertEqual(set(first_serials.mapped("ginlong_product_code")), {
-            self.http_serial_product.ginlong_product_code,
-            self.http_second_serial_product.ginlong_product_code,
+        self.assertEqual(set(first_serials.mapped("product_id")), {
+            self.http_serial_product, self.http_second_serial_product,
         })
-        self.assertEqual(set(first_serials.mapped("ginlong_pallet_code")), {
+        self.assertEqual(set(first_order.inbound_order_product_ids.mapped("pallet_no")), {
             marker + "-PALLET-A", marker + "-PALLET-B",
         })
 
@@ -6174,10 +6442,10 @@ class TestGinlongHttpAPI(HttpCase):
         ])
         self.assertEqual(len(second_order), 1)
         self.assertEqual(
-            second_order.inbound_order_product_ids.product_serial_number_ids.serial_number,
+            second_order.inbound_order_product_ids.inbound_order_product_pallet_ids.serial_number,
             shared_sn,
         )
-        self.assertEqual(second_order.inbound_order_product_ids.product_serial_number_ids.ginlong_pallet_code,
+        self.assertEqual(second_order.inbound_order_product_ids.pallet_no,
                          marker + "-PALLET-C")
         self.assertEqual(self.env["world.depot.inbound.order"].sudo().search_count([
             ("reference", "in", [first_no, second_no]),

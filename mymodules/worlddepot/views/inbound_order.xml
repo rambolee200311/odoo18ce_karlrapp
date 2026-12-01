@@ -9,6 +9,7 @@
                 <field name="product_id"/>
                 <field name="adr"/>
                 <field name="un_number"/>
+                <field name="serial_number"/>
                 <field name="quantity"/>
                 <field name="weight"/>
                 <field name="weight_subtotal"/>
@@ -77,6 +78,7 @@
                                 <list editable="bottom" create="true" delete="true">
                                     <field name="project_category_id" column_invisible="True"/>
                                     <field name="product_id"/>
+                                    <field name="serial_number"/>
                                     <field name="adr"/>
                                     <field name="un_number"/>
                                     <field name="quantity"/>

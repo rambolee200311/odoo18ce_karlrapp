@@ -53,7 +53,9 @@ class InboundOrder(models.Model):
     bl_no = fields.Char(string='Bill of Lading')
     invoice_no = fields.Char(string='Invoice No')
     cntr_no = fields.Char(string='Container No')
-    pallets = fields.Float(string='Pallets', readonly=True, default=0.0, tracking=True)
+    pallets = fields.Float(
+        string='Pallets', readonly=True, default=0.0, compute='_onchange_sum', store=True, tracking=True,
+    )
     scanning_quantity = fields.Float(string='Scanning Quantity', default=0.0, tracking=True)
     is_adr = fields.Boolean(string='ADR', default=True, tracking=True)
 
@@ -513,15 +515,20 @@ class InboundOrder(models.Model):
         action['context'] = {'create': False}
         return action
 
-    @api.depends('inbound_order_product_ids')
+    @api.depends(
+        'inbound_order_product_ids.pallets',
+        'inbound_order_product_ids.is_inbound_handling',
+        'inbound_order_product_ids.weight_total',
+        'inbound_order_product_ids.inbound_order_product_pallet_ids.quantity',
+        'inbound_order_product_ids.inbound_order_product_pallet_ids.weight',
+    )
     def _onchange_sum(self):
-        """Update pallets field based on inbound order products."""
-        total_pallets = sum(
-            product.pallets for product in self.inbound_order_product_ids if product.is_inbound_handling)
-        weight_total = sum(
-            product.weight_total for product in self.inbound_order_product_ids if product.is_inbound_handling)
-        self.pallets = total_pallets
-        self.weight_total = weight_total
+        """按当前订单的有效托盘产品行汇总订单托盘数和重量。"""
+        for record in self:
+            # 对每张订单独立汇总，避免批量计算时把多个订单的数量混在一起。
+            handled_products = record.inbound_order_product_ids.filtered('is_inbound_handling')
+            record.pallets = sum(handled_products.mapped('pallets'))
+            record.weight_total = sum(handled_products.mapped('weight_total'))
         # scanning_quantity = sum(product.quantity for product in self.inbound_order_product_ids if product.is_scanning)
         # self.scanning_quantity = scanning_quantity
         # self.is_adr = any(product.adr for product in self.inbound_order_product_ids)
@@ -580,34 +587,35 @@ class InboundOrder(models.Model):
 
     # View inbound order product details
     def view_inbound_order_product_details(self):
-        """Open a window to view inbound order product details."""
+        """按托盘和产品汇总显示入库订单明细，避免每条 SN 重复展示产品。"""
         self.ensure_one()
         self.env['world.depot.inbound.order.product.details'].search([('inbound_order_id', '=', self.id)]).unlink()
         self.env.cr.flush()
         for pallet in self.inbound_order_product_ids:
-            mixed = False
-            if len(pallet.inbound_order_product_pallet_ids) > 1:
-                mixed = True
-            i = 1
-            for product in pallet.inbound_order_product_pallet_ids:
-                pallets = pallet.pallets
-                if i > 1:
-                    pallets = 0
+            products_by_id = {}
+            for row in pallet.inbound_order_product_pallet_ids:
+                values = products_by_id.setdefault(row.product_id.id, {
+                    'product': row.product_id,
+                    'quantity': 0.0,
+                })
+                values['quantity'] += row.quantity
+            mixed = len(products_by_id) > 1
+            for index, values in enumerate(products_by_id.values()):
+                product = values['product']
                 self.env['world.depot.inbound.order.product.details'].create({
                     'inbound_order_id': self.id,
                     'cntr_no': self.cntr_no,
                     'bl_no': self.bl_no,
                     'pallet_id': pallet.id,
-                    'pallets': pallets,
+                    'pallets': pallet.pallets if index == 0 else 0,
                     'mixed': mixed,
-                    'product_id': product.product_id.id,  # Use the product ID
-                    'product_name': product.product_id.name,  # Use the product name
-                    'barcode': product.product_id.barcode,
-                    'default_code': product.product_id.default_code,
-                    'quantity': product.quantity,
-                    'qty_subtotal': pallet.pallets * product.quantity,
+                    'product_id': product.id,
+                    'product_name': product.name,
+                    'barcode': product.barcode,
+                    'default_code': product.default_code,
+                    'quantity': values['quantity'],
+                    'qty_subtotal': pallet.pallets * values['quantity'],
                 })
-                i += 1
         self.env.cr.flush()        
         return {
             'name': _('Inbound Order Product Details'),
@@ -671,22 +679,42 @@ class InboundOrderProduct(models.Model):
         self.project_category_id = self.inbound_order_id.project.category
 
     # get product description from related pallets
-    @api.depends('inbound_order_product_pallet_ids')
+    @api.depends(
+        'inbound_order_product_pallet_ids.product_id',
+        'inbound_order_product_pallet_ids.quantity',
+        'inbound_order_product_pallet_ids.adr',
+        'inbound_order_product_pallet_ids.un_number',
+    )
     def _compute_product_description(self):
-        """Compute product description from related pallets with product name and quantity."""
+        """按产品汇总托盘内容，避免一件一行的 SN 预报重复商品名称。"""
         for record in self:
             if record.inbound_order_product_pallet_ids:
+                products_by_id = {}
+                for row in record.inbound_order_product_pallet_ids:
+                    values = products_by_id.setdefault(row.product_id.id, {
+                        'product': row.product_id,
+                        'quantity': 0.0,
+                        'adr': False,
+                        'un_number': False,
+                    })
+                    values['quantity'] += row.quantity
+                    values['adr'] = values['adr'] or row.adr
+                    values['un_number'] = values['un_number'] or row.un_number
                 record.product_description = ', '.join(
-                    f"{product.product_id.name} ({product.quantity})" +
-                    (f"(ADR/UN_CODE: {product.un_number})" if product.adr else "")
-                    for product in record.inbound_order_product_pallet_ids
+                    f"{values['product'].name} ({values['quantity']})" +
+                    (f"(ADR/UN_CODE: {values['un_number']})" if values['adr'] else "")
+                    for values in products_by_id.values()
                 )
             else:
                 record.product_description = ''
 
-    @api.depends('inbound_order_product_pallet_ids')
+    @api.depends(
+        'pallets',
+        'inbound_order_product_pallet_ids.quantity',
+        'inbound_order_product_pallet_ids.weight',
+    )
     def _compute_quantity(self):
-        """Compute the total quantity based on pallets and quantity."""
+        """依据托盘产品行数量计算当前订单产品行的总件数和重量。"""
         for record in self:
             record.quantity = 0.0
             record.weight_total = 0.0
@@ -788,6 +816,11 @@ class InboundOrderProductsOfPallet(models.Model):
     un_number = fields.Char(string='UN Number', help='United Nations number for dangerous goods classification',
                             related='product_id.un_code', store=True, readonly=True)
     quantity = fields.Float(string='Quantity', default=1.0)
+    serial_number = fields.Char(
+        string='Serial Number',
+        help='客户入库预报中的原始 productSN；不在订单阶段创建库存序列号。',
+        copy=False,
+    )
     weight = fields.Float(string='Net Weight (kg)', help='Weight of the product in kilograms',
                           related='product_id.weight', )
     weight_subtotal = fields.Float(string='Subtotal Net Weight (kg)', compute='_compute_weight_subtotal', store=True)

@@ -21,15 +21,16 @@
 ## 4. 操作步骤
 
 1. 进入 WorldDepot → Inbound → Orders，打开入库订单。
-2. 点击订单上的 Create Receipt 建立其关联的唯一入库 Picking；不要手工新建无关联单据，也不创建第二次入库 Picking。
-3. 在 Picking Operations 中录入实际收货数量、SN 与托盘，按现有 WMS 流程保存并点击 Validate，完成这一张入库 Picking。
-4. 回到入库订单的 Ginlong 回传数据页。API04 会自动查找与当前订单关联且状态为 Done、作业类型为入库的 Picking，不需要手工选择。
-5. Picking 完成时系统自动记录实际确认人和完成时间；不需要逐条补录 SN 操作人或时间。
-6. 核对作业单列表状态为 Done、实际确认人及完成时间已记录；点击“回传锦浪：入库完成”。
+2. 在订单 Products 页签核对托盘行的 Pallet No 和产品汇总数量。打开托盘行，在 Products of A Pallet 中核对产品、数量及 Serial Number；一个 SN 管理产品可能显示多行，每行对应一件产品。
+3. 点击订单上的 Create Receipt 建立其关联的唯一入库 Picking；不要手工新建无关联单据，也不创建第二次入库 Picking。Receipt 从订单托盘号、产品行、数量和 Serial Number 自动准备作业行，不依赖 API Log 或原始请求内容。
+4. 先逐项对照实际到货；若实收与预报不同，只按现场实际结果修正 Picking Operations。创建 Receipt 后库存不增加；保存后仅点击一次 Validate，完成这一张入库 Picking。对于 API01 未提供托盘/SN 预报的订单，继续使用现有 WMS 实际作业录入流程。
+5. 回到入库订单的 Ginlong 回传数据页。API04 会自动查找与当前订单关联且状态为 Done、作业类型为入库的 Picking，不需要手工选择。
+6. Picking 完成时系统自动记录实际确认人和完成时间；不需要逐条补录 SN 操作人或时间。
+7. 核对作业单列表状态为 Done、实际确认人及完成时间已记录；点击“回传锦浪：入库完成”。
 
 ## 5. 业务结果与库存影响
 
-Ginlong 收到本次 Done Picking 的实际收货行。Payload 不从 API01 预报复制；托盘/SN/数量以实际入库作业记录为准。API04 不创建 Picking，不改变已过账库存。
+Ginlong 收到本次 Done Picking 的实际收货行。API01 预报用于建立 Receipt 初始作业行，但 API04 Payload 仍从已完成 Picking 读取；若作业时有修正，以最终实际入库记录中的托盘、SN 和数量为准。API04 不创建 Picking，不改变已过账库存。
 
 ## 6. 回传内容核对
 
