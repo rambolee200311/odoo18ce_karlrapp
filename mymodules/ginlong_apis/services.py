@@ -744,15 +744,12 @@ def api03(env, api_user, payload):
             reason = "not found" if not customers else "ambiguous"
             raise ValidationError("Customer %s is %s in the existing WMS recipient data" % (customer_name, reason))
     else:
-        # Ginlong V3.2 将 customer 标为非必填；当前 WMS Order 仍要求 unload_company。
-        # 报文未提供 customer 时，仅复用该项目唯一的既有收货方，不猜测名称或新建联系人。
-        partner_model = env["res.partner"].sudo().with_context(active_test=False)
-        customers = partner_model.search([("source_project_id", "=", project.id)], limit=2)
-        if len(customers) != 1:
-            reason = "not found" if not customers else "ambiguous"
+        # customer 在 V3.2 中可省略；使用 API User 项目的 owner 满足 WMS 必填收货方，
+        # 避免把 owner 错当成项目下任意一个 recipient，也不要求调用方重复传送该值。
+        customers = project.owner
+        if not customers:
             raise ValidationError(
-                "Ginlong customer is optional, but API03 cannot resolve one existing project recipient (%s)"
-                % reason
+                "API03 customer is omitted and the API User project has no owner"
             )
         customer_name = customers.name
 

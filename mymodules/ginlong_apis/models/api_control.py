@@ -131,6 +131,26 @@ class ResConfigSettings(models.TransientModel):
     ginlong_api06_callback_url = fields.Char(string="API06 回传 URL（含 objectid）", config_parameter="ginlong_apis.api06_callback_url")
     ginlong_api08_callback_url = fields.Char(string="API08 回传 URL（含 objectid）", config_parameter="ginlong_apis.api08_callback_url")
     ginlong_api10_callback_url = fields.Char(string="API10 回传 URL（含 objectid）", config_parameter="ginlong_apis.api10_callback_url")
+    ginlong_api02_callback_read_timeout = fields.Integer(
+        string="API02 Timeout (Seconds)", default=60,
+        config_parameter="ginlong_apis.api02_callback_read_timeout",
+    )
+    ginlong_api04_callback_read_timeout = fields.Integer(
+        string="API04 Timeout (Seconds)", default=60,
+        config_parameter="ginlong_apis.api04_callback_read_timeout",
+    )
+    ginlong_api06_callback_read_timeout = fields.Integer(
+        string="API06 Timeout (Seconds)", default=60,
+        config_parameter="ginlong_apis.api06_callback_read_timeout",
+    )
+    ginlong_api08_callback_read_timeout = fields.Integer(
+        string="API08 Timeout (Seconds)", default=60,
+        config_parameter="ginlong_apis.api08_callback_read_timeout",
+    )
+    ginlong_api10_callback_read_timeout = fields.Integer(
+        string="API10 Timeout (Seconds)", default=60,
+        config_parameter="ginlong_apis.api10_callback_read_timeout",
+    )
 
     @api.constrains(
         "ginlong_api01_rate_limit", "ginlong_api03_rate_limit",
@@ -147,6 +167,22 @@ class ResConfigSettings(models.TransientModel):
                 settings.ginlong_api09_rate_limit,
             )):
                 raise ValidationError("Ginlong API rate limits must be positive integers.")
+
+    @api.constrains(
+        "ginlong_api02_callback_read_timeout", "ginlong_api04_callback_read_timeout",
+        "ginlong_api06_callback_read_timeout", "ginlong_api08_callback_read_timeout",
+        "ginlong_api10_callback_read_timeout",
+    )
+    def _check_ginlong_callback_read_timeouts(self):
+        """拒绝非正的回传读取超时，避免接口被配置为立即超时。"""
+        timeout_fields = (
+            "ginlong_api02_callback_read_timeout", "ginlong_api04_callback_read_timeout",
+            "ginlong_api06_callback_read_timeout", "ginlong_api08_callback_read_timeout",
+            "ginlong_api10_callback_read_timeout",
+        )
+        for settings in self:
+            if any(getattr(settings, name) <= 0 for name in timeout_fields):
+                raise ValidationError("Ginlong callback read timeouts must be positive integers.")
 
     @api.model
     def get_ginlong_api_rate_limit(self, api_code):
@@ -186,3 +222,26 @@ class ResConfigSettings(models.TransientModel):
         return {
             "url": params.get_param(prefix + "url", "").strip(),
         }
+
+    @api.model
+    def get_ginlong_callback_read_timeout(self, api_code):
+        """读取指定回传 API 的响应读取超时；配置保存后下次发送立即使用新值。
+
+        参数：
+            api_code: API02、API04、API06、API08 或 API10。
+
+        返回：
+            正整数秒数；缺失或损坏的配置回退到 60 秒默认值。
+        """
+        if api_code not in {"API02", "API04", "API06", "API08", "API10"}:
+            raise ValueError("Unknown Ginlong callback API code: %s" % api_code)
+        key = "ginlong_apis.%s_callback_read_timeout" % api_code.lower()
+        value = self.env["ir.config_parameter"].sudo().get_param(key, "60")
+        try:
+            timeout = int(value)
+            if timeout > 0:
+                return timeout
+        except (TypeError, ValueError):
+            pass
+        _logger.error("Invalid Ginlong callback read timeout for %s; using 60 seconds", api_code)
+        return 60

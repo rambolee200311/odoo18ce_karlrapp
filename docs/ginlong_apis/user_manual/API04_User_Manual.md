@@ -54,3 +54,8 @@ Ginlong 收到本次 Done Picking 的实际收货行。API01 预报用于建立 
 ![同一入库订单的 API04 区域及关联实际 Picking 状态。](screenshots/api04_inbound_callback.png)
 
 > 截图来自实际 Odoo 业务页面。订单号、货主、产品、托盘及其他测试标识已遮盖；界面字段和按钮保持可见。
+## 管理员 Endpoint 与响应超时设置
+
+管理员可在 **WorldDepot → Ginlong APIs → API 设置** 分别配置本接口的 `Timeout (Seconds)`。默认 60 秒，必须为正整数；保存后后续回传立即生效，无需重启服务。HTTP 连接超时固定为 15 秒，页面配置仅控制连接建立后等待 Ginlong 响应的读取时间。
+
+超时不会自动重发。若系统提示“结果未知”，接收方可能已经处理请求；请先核对 Ginlong 侧结果，再按确认窗口选择是否实际重复回传。明确失败可按现有流程重试。

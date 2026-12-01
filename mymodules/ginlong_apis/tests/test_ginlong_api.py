@@ -17,6 +17,10 @@ from urllib.parse import urlsplit
 import requests
 from psycopg2 import IntegrityError
 
+# Odoo 的 HttpCase 请求拦截器默认把 timeout 当作标量；Requests 合法的
+# (connect, read) 超时元组需在测试中保留并直接用于本地 Mock 接收端。
+_REAL_REQUESTS_SESSION_SEND = requests.sessions.Session.send
+
 from odoo import SUPERUSER_ID, api, fields
 from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.sql_db import Cursor, db_connect
@@ -168,6 +172,22 @@ class _LogEnvironment:
 @tagged("post_install", "-at_install")
 class TestGinlongAPI(TransactionCase):
     """覆盖 Ginlong API 的 ORM 映射、事务、回传、限流及库存查询。"""
+
+    @classmethod
+    def _request_handler(cls, session, request, /, **kwargs):
+        """允许 Odoo 测试拦截器把双超时 Requests 调用送往本地 Mock。
+
+        Ginlong 回传使用标准 (connect, read) 元组；Odoo BaseCase 默认只比较
+        标量超时。测试只放行 loopback，并继续阻止任何外部 HTTP 请求。
+        """
+        timeout = kwargs.get("timeout")
+        if isinstance(timeout, tuple):
+            if urlsplit(request.url).hostname in {"127.0.0.1", "localhost", "::1"}:
+                return _REAL_REQUESTS_SESSION_SEND(session, request, **kwargs)
+            raise requests.exceptions.ConnectionError(
+                "Ginlong callback tests may only send tuple-timeout requests to local Mock endpoints"
+            )
+        return super()._request_handler(session, request, **kwargs)
 
     @classmethod
     def setUpClass(cls):
@@ -758,13 +778,16 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(raw.tracking, "none")
         self.assertEqual(semi.tracking, "serial")
 
-        pallet_1 = "CPTP2611250552_1"
+        fixture_suffix = uuid.uuid4().hex[:8]
+        # HVR/手工验收可能已在开发库使用示例 SN 和托盘号；测试夹具必须独立，
+        # 否则 stock.lot 的原生序列号唯一性会让测试结果依赖历史业务数据。
+        pallet_1 = "CPTP2611250552_1-%s" % fixture_suffix
         pallet_2 = "CPTP2611250552_2-%s" % uuid.uuid4().hex[:6]
         pallet_3 = "CPTP2611250552_3-%s" % uuid.uuid4().hex[:6]
         finished_sns = [
-            "10052B026B140008,MFA2611166,2,024301110073,M02-10",
-            "10052B026B140005,MFA2611166,2,024301110073,M02-10",
-            "10052B026B140003,MFA2611166,2,024301110073,M02-10",
+            "10052B026B140008,MFA2611166,2,024301110073,M02-10,%s" % fixture_suffix,
+            "10052B026B140005,MFA2611166,2,024301110073,M02-10,%s" % fixture_suffix,
+            "10052B026B140003,MFA2611166,2,024301110073,M02-10,%s" % fixture_suffix,
         ]
         order_no = "IN26120100009-TEST-%s" % uuid.uuid4().hex[:8]
         payload = {
@@ -824,8 +847,8 @@ class TestGinlongAPI(TransactionCase):
                     "specificationModel": "SEMI-MODEL",
                 }
                 for serial_number, pallet_code in (
-                    ("GINLONG-RECEIPT-SEMI-SN-001", pallet_2),
-                    ("GINLONG-RECEIPT-SEMI-SN-002", pallet_3),
+                    ("GINLONG-RECEIPT-SEMI-SN-001-%s" % fixture_suffix, pallet_2),
+                    ("GINLONG-RECEIPT-SEMI-SN-002-%s" % fixture_suffix, pallet_3),
                 )
             ],
         }
@@ -844,7 +867,8 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(set(forecast_rows.filtered(
             lambda row: row.product_id == semi
         ).mapped("serial_number")), {
-            "GINLONG-RECEIPT-SEMI-SN-001", "GINLONG-RECEIPT-SEMI-SN-002",
+            "GINLONG-RECEIPT-SEMI-SN-001-%s" % fixture_suffix,
+            "GINLONG-RECEIPT-SEMI-SN-002-%s" % fixture_suffix,
         })
         self.assertEqual(set(forecast_rows.filtered(
             lambda row: row.product_id == raw
@@ -921,7 +945,8 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(self.env["stock.lot"].search_count([
             ("product_id", "in", (finished | semi).ids),
             ("name", "in", finished_sns + [
-                "GINLONG-RECEIPT-SEMI-SN-001", "GINLONG-RECEIPT-SEMI-SN-002",
+                "GINLONG-RECEIPT-SEMI-SN-001-%s" % fixture_suffix,
+                "GINLONG-RECEIPT-SEMI-SN-002-%s" % fixture_suffix,
             ]),
         ]), 5)
 
@@ -943,7 +968,8 @@ class TestGinlongAPI(TransactionCase):
         )
         actual_semi_lines = actual_lines.filtered(lambda line: line.product_id == semi)
         self.assertEqual(set(actual_semi_lines.mapped("lot_id.name")), {
-            "GINLONG-RECEIPT-SEMI-SN-001", "GINLONG-RECEIPT-SEMI-SN-002",
+            "GINLONG-RECEIPT-SEMI-SN-001-%s" % fixture_suffix,
+            "GINLONG-RECEIPT-SEMI-SN-002-%s" % fixture_suffix,
         })
         self.assertEqual(set(actual_semi_lines.mapped("result_package_id.name")), {
             pallet_2, pallet_3,
@@ -977,8 +1003,8 @@ class TestGinlongAPI(TransactionCase):
             *((finished_code, serial_number, 1.0, pallet_1) for serial_number in finished_sns),
             *((raw_code, raw_code, quantity, pallet_code)
               for pallet_code, quantity in ((pallet_1, 5.0), (pallet_2, 3.0), (pallet_3, 1.0))),
-            (semi_code, "GINLONG-RECEIPT-SEMI-SN-001", 1.0, pallet_2),
-            (semi_code, "GINLONG-RECEIPT-SEMI-SN-002", 1.0, pallet_3),
+            (semi_code, "GINLONG-RECEIPT-SEMI-SN-001-%s" % fixture_suffix, 1.0, pallet_2),
+            (semi_code, "GINLONG-RECEIPT-SEMI-SN-002-%s" % fixture_suffix, 1.0, pallet_3),
         }
         self.assertEqual(actual_rows, expected_rows)
         self.assertEqual(api04_payload["inboundOrderNo"], order_no)
@@ -1074,6 +1100,17 @@ class TestGinlongAPI(TransactionCase):
         self.assertTrue(order.exists())
         self.assertEqual(order.state, "cancel")
         self.assertEqual(len(order.outbound_order_product_ids), 1)
+
+    def test_api03_omitted_customer_defaults_to_api_user_project_owner(self):
+        """customer 省略时，出库订单收货方复用 API User 项目的 owner。"""
+        payload = self._api03("GINLONG-OUT-DEFAULT-OWNER")
+        payload.pop("customer")
+
+        result = services.api03(self.env, self.api_user, payload)
+
+        order = self.env["world.depot.outbound.order"].browse(result["data"]["id"])
+        self.assertEqual(order.unload_company, self.project.owner)
+        self.assertEqual(order.ginlong_customer, self.project.owner.name)
 
     def test_api03_requires_existing_owner_and_owner_product_pair(self):
         """验证 API03 要求货主及 owner+productCode 组合已存在。"""
@@ -2020,7 +2057,12 @@ class TestGinlongAPI(TransactionCase):
         self.assertFalse(order.ginlong_stock_picking_ids)
         self.assertFalse(order.ginlong_receipt_detail_ids)
         endpoint = "http://mock.invalid/API/WMS_JSON/TPL_Receipt_Confirmation/%s" % order.id
-        self.env["ir.config_parameter"].sudo().set_param("ginlong_apis.api02_callback_url", endpoint)
+        params = self.env["ir.config_parameter"].sudo()
+        params.set_param("ginlong_apis.api02_callback_url", endpoint)
+        timeout_settings = self.env["res.config.settings"].create({
+            "ginlong_api02_callback_read_timeout": 37,
+        })
+        timeout_settings.execute()
         failed_response = SimpleNamespace(
             status_code=500, text='{"returnStatus":"N","exceptionInfo":"retry"}',
             json=lambda: {"returnStatus": "N", "exceptionInfo": "retry"},
@@ -2041,8 +2083,13 @@ class TestGinlongAPI(TransactionCase):
                 lambda message: "收货确认状态已记录：" in (message.body or "")
             )
             self.assertEqual(len(receipt_messages), 1)
+            self.assertEqual(send.call_args_list[0].kwargs["timeout"], (15, 37))
+            # 设置保存后下一次发送直接读取新值，不需要重启 Odoo 服务。
+            timeout_settings.write({"ginlong_api02_callback_read_timeout": 43})
+            timeout_settings.execute()
             action = order.action_ginlong_api02()
         self.assertEqual(send.call_count, 2)
+        self.assertEqual(send.call_args_list[1].kwargs["timeout"], (15, 43))
         self.assertEqual(send.call_args_list[0].kwargs["json"], {
             "inboundOrderNo": order.reference, "action": "UPDATE", "receiptConfirmed": "Y",
         })
@@ -3598,6 +3645,51 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(settings.get_ginlong_api_rate_limit("API07"), 140)
         self.assertEqual(settings.get_ginlong_api_rate_limit("API09"), 18)
 
+    def test_callback_read_timeout_defaults_and_per_api_configuration(self):
+        """验证五个回传读取超时有独立的 60 秒默认值且配置立即读取。"""
+        settings = self.env["res.config.settings"].sudo()
+        params = self.env["ir.config_parameter"].sudo()
+        api_codes = ("API02", "API04", "API06", "API08", "API10")
+        for api_code in api_codes:
+            field = settings._fields["ginlong_%s_callback_read_timeout" % api_code.lower()]
+            self.assertEqual(field.type, "integer")
+            self.assertEqual(field.default(settings), 60)
+        for api_code in api_codes:
+            self.assertEqual(settings.get_ginlong_callback_read_timeout(api_code), 60)
+
+        configured = {
+            api_code: 30 + index for index, api_code in enumerate(api_codes, start=1)
+        }
+        timeout_settings = self.env["res.config.settings"].create({
+            "ginlong_%s_callback_read_timeout" % api_code.lower(): value
+            for api_code, value in configured.items()
+        })
+        timeout_settings.execute()
+        for api_code, value in configured.items():
+            self.assertEqual(settings.get_ginlong_callback_read_timeout(api_code), value)
+            self.assertEqual(
+                ginlong_callbacks._callback_http_timeout(SimpleNamespace(env=self.env), api_code),
+                (15, value),
+            )
+
+        self.assertEqual(
+            {api_code: settings.get_ginlong_callback_read_timeout(api_code) for api_code in api_codes},
+            configured,
+        )
+        api04_settings = self.env["res.config.settings"].create({
+            "ginlong_api04_callback_read_timeout": 77,
+        })
+        api04_settings.execute()
+        self.assertEqual(settings.get_ginlong_callback_read_timeout("API04"), 77)
+        with self.assertRaises(ValidationError):
+            settings.create({"ginlong_api04_callback_read_timeout": 0})
+        with self.assertRaises(ValidationError):
+            settings.create({"ginlong_api08_callback_read_timeout": -1})
+        params.set_param("ginlong_apis.api10_callback_read_timeout", "invalid")
+        self.assertEqual(settings.get_ginlong_callback_read_timeout("API10"), 60)
+        with self.assertRaises(ValueError):
+            settings.get_ginlong_callback_read_timeout("API01")
+
     def test_routes_use_worlddepot_token_and_api_log_decorators(self):
         """验证 Ginlong 路由复用 WorldDepot Token 和 API 日志装饰器。"""
         token_value = "ginlong-api-test-token"
@@ -4353,6 +4445,12 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(idempotency_action.search_view_id, self.env.ref("ginlong_apis.view_ginlong_api_idempotency_search"))
         settings_view = self.env.ref("ginlong_apis.res_config_settings_view_form_ginlong_apis")
         self.assertIn("Ginlong APIs", settings_view.arch_db)
+        for field_name in (
+            "ginlong_api02_callback_read_timeout", "ginlong_api04_callback_read_timeout",
+            "ginlong_api06_callback_read_timeout", "ginlong_api08_callback_read_timeout",
+            "ginlong_api10_callback_read_timeout",
+        ):
+            self.assertIn(field_name, settings_view.arch_db)
 
         order = self.env["world.depot.inbound.order"].browse(
             services.api01(self.env, self.api_user, self._api01("GINLONG-API09-LOG-SOURCE"))["data"]["id"]
@@ -5072,44 +5170,47 @@ class TestGinlongAPI(TransactionCase):
             with patch(
                 "odoo.addons.ginlong_apis.models.ginlong_callbacks.requests.post",
                 side_effect=lambda *args, **kwargs: self._short_timeout_post(*args, **kwargs),
-            ), patch("odoo.addons.ginlong_apis.models.ginlong_callbacks._HTTP_TIMEOUT", 0.1):
+            ), patch(
+                "odoo.addons.ginlong_apis.models.ginlong_callbacks._callback_http_timeout",
+                return_value=(15, 0.1),
+            ):
                 first = order.action_ginlong_api02()
-            self.assertEqual(first["params"]["type"], "danger")
-            self.assertTrue(receiver.wait_for_count(1, timeout=2))
-            time.sleep(0.55)
+                self.assertEqual(first["params"]["type"], "danger")
+                self.assertTrue(receiver.wait_for_count(1, timeout=2))
+                time.sleep(0.55)
 
-            unknown_confirmation = order.action_ginlong_api02()
-            self.assertEqual(unknown_confirmation["res_model"], "ginlong.api.callback.confirmation")
-            wizard = self.env["ginlong.api.callback.confirmation"].browse(unknown_confirmation["res_id"])
-            self.assertTrue(wizard.has_unknown)
-            self.assertFalse(wizard.has_succeeded)
-            self.assertEqual(len(receiver.records), 1)
-            retry_result = wizard.action_confirm()
-            self.assertEqual(retry_result["params"]["type"], "success")
-            self.assertEqual(len(receiver.records), 2)
+                unknown_confirmation = order.action_ginlong_api02()
+                self.assertEqual(unknown_confirmation["res_model"], "ginlong.api.callback.confirmation")
+                wizard = self.env["ginlong.api.callback.confirmation"].browse(unknown_confirmation["res_id"])
+                self.assertTrue(wizard.has_unknown)
+                self.assertFalse(wizard.has_succeeded)
+                self.assertEqual(len(receiver.records), 1)
+                retry_result = wizard.action_confirm()
+                self.assertEqual(retry_result["params"]["type"], "success", repr(retry_result))
+                self.assertEqual(len(receiver.records), 2)
 
-            repeat_confirmation = order.action_ginlong_api02()
-            self.assertEqual(repeat_confirmation["res_model"], "ginlong.api.callback.confirmation")
-            self.assertEqual(len(receiver.records), 2)
-            repeat_wizard = self.env["ginlong.api.callback.confirmation"].browse(repeat_confirmation["res_id"])
-            self.assertTrue(repeat_wizard.has_succeeded)
-            repeat_wizard.scope = "all"
-            repeated_result = repeat_wizard.action_confirm()
-            self.assertEqual(repeated_result["params"]["type"], "success")
-            self.assertEqual(len(receiver.records), 3)
+                repeat_confirmation = order.action_ginlong_api02()
+                self.assertEqual(repeat_confirmation["res_model"], "ginlong.api.callback.confirmation")
+                self.assertEqual(len(receiver.records), 2)
+                repeat_wizard = self.env["ginlong.api.callback.confirmation"].browse(repeat_confirmation["res_id"])
+                self.assertTrue(repeat_wizard.has_succeeded)
+                repeat_wizard.scope = "all"
+                repeated_result = repeat_wizard.action_confirm()
+                self.assertEqual(repeated_result["params"]["type"], "success")
+                self.assertEqual(len(receiver.records), 3)
 
-            rows = self.env["ginlong.api.idempotency"].search([
-                ("api_code", "=", "API02"), ("stable_event_key", "=", stable_key),
-            ], order="id")
-            self.assertEqual([row.request_fingerprint for row in rows], [fingerprint] * 3)
-            self.assertEqual([row.state for row in rows], ["unknown", "succeeded", "succeeded"])
-            self.assertEqual(rows[2].parent_event_id, rows[1])
-            repeat_wizard.action_confirm()
-            self.assertEqual(len(receiver.records), 3, "同一向导重复确认不应再次发送")
-            logs = self.env["world.depot.api.log"].search([("request_path", "=", endpoint)], order="id")
-            self.assertEqual(len(logs), 3)
-            self.assertEqual([log.ginlong_idempotency_id for log in logs], list(rows))
-            self.assertTrue(all(log.success for log in logs[1:]))
+                rows = self.env["ginlong.api.idempotency"].search([
+                    ("api_code", "=", "API02"), ("stable_event_key", "=", stable_key),
+                ], order="id")
+                self.assertEqual([row.request_fingerprint for row in rows], [fingerprint] * 3)
+                self.assertEqual([row.state for row in rows], ["unknown", "succeeded", "succeeded"])
+                self.assertEqual(rows[2].parent_event_id, rows[1])
+                repeat_wizard.action_confirm()
+                self.assertEqual(len(receiver.records), 3, "同一向导重复确认不应再次发送")
+                logs = self.env["world.depot.api.log"].search([("request_path", "=", endpoint)], order="id")
+                self.assertEqual(len(logs), 3)
+                self.assertEqual([log.ginlong_idempotency_id for log in logs], list(rows))
+                self.assertTrue(all(log.success for log in logs[1:]))
         finally:
             receiver.close()
 
@@ -5117,7 +5218,9 @@ class TestGinlongAPI(TransactionCase):
         """向本地 Mock 发起真实短超时请求，第一条响应可在客户端超时后到达。"""
         url = args[0] if args else kwargs["url"]
         parts = urlsplit(url)
-        connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=kwargs.get("timeout", 0.1))
+        configured_timeout = kwargs.get("timeout", 0.1)
+        read_timeout = configured_timeout[1] if isinstance(configured_timeout, tuple) else configured_timeout
+        connection = http.client.HTTPConnection(parts.hostname, parts.port, timeout=read_timeout)
         body = json.dumps(kwargs.get("json"), ensure_ascii=False).encode("utf-8")
         try:
             connection.request("POST", parts.path or "/", body=body, headers=kwargs.get("headers", {}))
@@ -5647,6 +5750,22 @@ class TestGinlongHttpAPI(HttpCase):
 
     # 外部 HTTP 请求及 api_logger/限流均需要写 ORM，不能使用 HttpCase 的只读请求游标。
     readonly_enabled = False
+
+    @classmethod
+    def _request_handler(cls, session, request, /, **kwargs):
+        """让 Odoo HTTP 测试拦截器兼容 Requests 的连接/读取超时元组。
+
+        仅对 loopback Mock 直接使用真实 Session.send；其它元组超时 URL 仍被
+        拒绝，避免自动化测试误连真实 Ginlong 或其它外部系统。
+        """
+        timeout = kwargs.get("timeout")
+        if isinstance(timeout, tuple):
+            if urlsplit(request.url).hostname in {"127.0.0.1", "localhost", "::1"}:
+                return _REAL_REQUESTS_SESSION_SEND(session, request, **kwargs)
+            raise requests.exceptions.ConnectionError(
+                "Ginlong callback tests may only send tuple-timeout requests to local Mock endpoints"
+            )
+        return super()._request_handler(session, request, **kwargs)
 
     @classmethod
     def setUpClass(cls):
@@ -6843,7 +6962,7 @@ class TestGinlongHttpAPI(HttpCase):
         order = self.env["world.depot.outbound.order"].search([("reference", "=", reference)])
         self.assertEqual(len(order), 1)
         self.assertEqual(order.outbound_order_product_ids.product_id, self.http_product)
-        self.assertEqual(order.unload_company, self.http_recipient)
+        self.assertEqual(order.unload_company, self.http_owner)
 
         edit = dict(payload, action="Edit", productName=self.http_product.name)
         first_edit = self._post_with_rate_reset("/api/ginlong/TPL_Pending_Delivery_Note", edit)

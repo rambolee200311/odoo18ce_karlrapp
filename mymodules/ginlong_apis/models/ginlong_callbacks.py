@@ -16,7 +16,7 @@ from ..response_parser import parse_callback_response
 
 
 _logger = logging.getLogger(__name__)
-_HTTP_TIMEOUT = 15
+_CONNECT_TIMEOUT = 15
 _CALLBACK_ACTIONS = {
     "API02": {"update": "UPDATE"},
     "API04": {"create": "CREATE"},
@@ -44,6 +44,20 @@ def _canonical_action(api_code, value=None):
 def _operation_time(value, label):
     """格式化已有作业时间；缺失值保留给统一校验器报告字段路径。"""
     return fields.Datetime.to_string(value) if value else value
+
+
+def _callback_http_timeout(order, api_code):
+    """组合固定连接超时和后台配置的接口响应读取超时。
+
+    参数：
+        order: 当前回传业务单据，用于读取其 Odoo 环境。
+        api_code: API02、API04、API06、API08 或 API10。
+
+    返回：
+        Requests 使用的 (connect timeout, read timeout) 秒数元组。
+    """
+    read_timeout = order.env["res.config.settings"].get_ginlong_callback_read_timeout(api_code)
+    return (_CONNECT_TIMEOUT, read_timeout)
 
 
 def _decimal_string(value):
@@ -538,7 +552,7 @@ def _send_callback_candidate(order, api_code, url, candidate, invoked_at,
             response = requests.post(
                 url, json=payload,
                 headers={"Content-Type": "application/json"},
-                timeout=_HTTP_TIMEOUT,
+                timeout=_callback_http_timeout(order, api_code),
             )
         except (requests.exceptions.InvalidURL, requests.exceptions.InvalidSchema,
                 requests.exceptions.MissingSchema, requests.exceptions.InvalidHeader) as exc:

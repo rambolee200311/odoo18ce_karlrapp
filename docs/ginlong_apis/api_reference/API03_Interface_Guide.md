@@ -124,7 +124,7 @@ Action 匹配忽略大小写。
 ## 5. 数据校验与重复请求
 
 - `outboundOrderNo` 是业务唯一键。有效订单重复 Add（相同或不同报文）返回 IDM02；取消后可重新 Add。Edit 仅适用于有效订单，同一内容再次提交仍按修改处理；Del 仅取消有效订单，已取消/不存在时返回业务错误。
-- owner 和每条 productCode 必须对应已存在的货主产品组合；API03 不自动创建货主或产品。`customer` 在 V3.2 为可选；若省略，当前 WMS 项目须能唯一确定收货方。
+- owner 和每条 productCode 必须对应已存在的货主产品组合；API03 不自动创建货主或产品。`customer` 在 V3.2 为可选；若省略，系统使用 API User 关联 WMS Project 的 `owner` 作为默认收货方，并映射至出库单收货方字段。
 - Add/Edit 的 details 行按字段表校验；Del 不要求提交完整明细。DECIMAL 必须为合法数值，0 是合法值。可选字段缺失或 null 不触发必填错误；具体写入行为遵循各字段映射。
 - exceptionInfo 不超过 4000 字符；超过上限时保留前 3997 个字符并追加 `...`，格式为 `ErrorCode: ErrorMsg`。字段、业务、幂等错误通常为 HTTP 200 且 `returnStatus=N`；Token 无效/过期为 401，API 访问资格不足为 403，限流为 429（含 Retry-After），系统错误为 500。
 - `operationTime` 格式为 `yyyy-MM-dd HH:mm:ss`；协议未定义时区，需接口双方确认。
