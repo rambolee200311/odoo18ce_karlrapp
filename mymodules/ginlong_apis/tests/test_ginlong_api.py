@@ -30,6 +30,7 @@ from odoo.addons.ginlong_apis.controllers import ginlong_controller
 from odoo.addons.worlddepot.controllers import api_logs, validator_token
 from odoo.addons.worlddepot.controllers.hoymiles.product_lookup import _resolve_product
 from odoo.addons.ginlong_apis import idempotency, rate_limiter
+from odoo.addons.ginlong_apis import response_parser
 from odoo.addons.ginlong_apis.product_identity import ginlong_internal_code
 from odoo.addons.ginlong_apis.validators import required_validator, type_validator
 
@@ -2058,7 +2059,7 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(first, original, "计算指纹不得重排或修改实际 Payload")
 
     def test_callback_response_classification_requires_protocol_evidence(self):
-        """仅将明确 V3.2 Y/N 视作定论；普通 HTTP 错误或不完整响应视为未知。"""
+        """五个回传统一只按 returnStatus 分类，且始终保留原始 HTTP 正文。"""
         def response(status, body):
             """构造只读 HTTP 响应夹具，验证分类时不依赖网络。"""
             return SimpleNamespace(
@@ -2067,39 +2068,73 @@ class TestGinlongAPI(TransactionCase):
                 json=lambda: body,
             )
 
-        self.assertEqual(
-            ginlong_callbacks._callback_outcome(response(200, {
-                "returnStatus": "Y", "exceptionInfo": "OK",
-                "operationTime": "2026-11-25 10:00:00",
-            }), "API02")["state"],
-            "succeeded",
-        )
-        self.assertEqual(
-            ginlong_callbacks._callback_outcome(response(503, {
-                "returnStatus": "N", "exceptionInfo": "拒绝",
-                "operationTime": "2026-11-25 10:00:01",
-            }), "API02")["state"],
-            "failed",
-        )
-        for status, body in (
-            (400, {"error": "bad request"}),
-            (503, {"error": "temporary failure"}),
-            (200, {"returnStatus": "Y"}),
-            (200, None),
-            (302, {"returnStatus": "Y", "exceptionInfo": "OK",
-                   "operationTime": "2026-11-25 10:00:02"}),
+        for api_code in ("API02", "API04", "API06", "API08", "API10"):
+            for body in (
+                {"returnStatus": "Y"},
+                {"returnStatus": "Y", "exceptionInfo": None, "operationTime": None},
+                {"returnStatus": "Y", "exceptionInfo": "", "operationTime": ""},
+            ):
+                with self.subTest(api=api_code, body=body):
+                    raw = json.dumps(body, ensure_ascii=False)
+                    outcome = ginlong_callbacks._callback_outcome(
+                        SimpleNamespace(status_code=503, text=raw), api_code,
+                    )
+                    self.assertEqual(outcome["state"], "succeeded")
+                    self.assertEqual(outcome["response_text"], raw)
+                    self.assertIn("returnStatus=Y", outcome["summary"])
+            for body in (
+                {"returnStatus": "N"},
+                {"returnStatus": "N", "exceptionInfo": None, "operationTime": ""},
+                {"returnStatus": "N", "exceptionInfo": "拒绝", "operationTime": None},
+            ):
+                with self.subTest(api=api_code, body=body):
+                    raw = json.dumps(body, ensure_ascii=False)
+                    outcome = ginlong_callbacks._callback_outcome(
+                        SimpleNamespace(status_code=200, text=raw), api_code,
+                    )
+                    self.assertEqual(outcome["state"], "failed")
+                    self.assertEqual(outcome["response_text"], raw)
+
+        for api_code in ("API02", "API04", "API06", "API08", "API10"):
+            for status, raw in (
+                (200, '{"exceptionInfo":"OK"}'),
+                (200, '{"returnStatus":""}'),
+                (200, '{"returnStatus":null}'),
+                (200, '{"returnStatus":true}'),
+                (200, '{"returnStatus":"y"}'),
+                (200, '{"returnStatus":" Y "}'),
+                (200, '{"returnStatus":"SUCCESS"}'),
+                (200, "not-json"),
+                (200, "[]"),
+                (503, '{"error":"temporary failure"}'),
+            ):
+                with self.subTest(api=api_code, raw=raw):
+                    outcome = ginlong_callbacks._callback_outcome(
+                        SimpleNamespace(status_code=status, text=raw), api_code,
+                    )
+                    self.assertEqual(outcome["state"], "unknown")
+                    self.assertEqual(outcome["response_text"], raw)
+
+        # 历史日志的业务结果也必须服从相同响应解析规则，而非旧 HTTP success 标记。
+        for success, raw, expected in (
+            (False, '{"returnStatus":"Y"}', "succeeded"),
+            (True, '{"returnStatus":"N"}', "failed"),
+            (True, '{"returnStatus":"maybe"}', "unknown"),
         ):
-            with self.subTest(status=status, body=body):
-                self.assertEqual(
-                    ginlong_callbacks._callback_outcome(response(status, body), "API02")["state"],
-                    "unknown",
-                )
+            log = SimpleNamespace(success=success, response_data=raw, data="", code="200", exception_details="")
+            self.assertEqual(idempotency._legacy_log_outcome(log, "API02"), expected)
+
+        raw = '{"returnStatus":"Y","exceptionInfo":null,"operationTime":""}'
+        parsed = response_parser.parse_callback_response(raw)
+        self.assertEqual(parsed["state"], "succeeded")
+        self.assertEqual(parsed["response_text"], raw)
+        self.assertEqual(parsed["response_data"]["exceptionInfo"], None)
 
     def test_callback_unknown_http_responses_use_two_button_confirmation(self):
         """通过真实本机 HTTP 验证未知结果仅由明确的重复回传按钮授权重试。"""
         scenarios = (
             (503, {"error": "temporary failure"}),
-            (200, {"returnStatus": "Y"}),
+            (200, {"exceptionInfo": "OK", "operationTime": "2026-11-25 10:00:00"}),
         )
         for index, (status, body) in enumerate(scenarios, start=1):
             receiver = _LocalGinlongReceiver(responses=[
@@ -4334,8 +4369,36 @@ class TestGinlongAPI(TransactionCase):
                 cr.commit()
 
     def test_all_five_callbacks_share_two_button_repeat_confirmation(self):
-        """通过本地真实 HTTP 验证五个回传接口的确认、取消及重复发送。"""
-        receiver = _LocalGinlongReceiver()
+        """通过真实本机 HTTP 验证五接口统一响应分类、日志、Event 和 UI 结果。"""
+        api_codes = ("API02", "API04", "API06", "API08", "API10")
+        response_triplets = {
+            "API02": [
+                (503, {"returnStatus": "Y"}, 0),
+                (200, {"returnStatus": "N"}, 0),
+                (200, {"returnStatus": "Y", "exceptionInfo": "", "operationTime": ""}, 0),
+            ],
+            "API04": [
+                (200, {"returnStatus": "Y", "exceptionInfo": None}, 0),
+                (200, {"returnStatus": "N", "exceptionInfo": None, "operationTime": ""}, 0),
+                (503, {"returnStatus": "Y", "operationTime": None}, 0),
+            ],
+            "API06": [
+                (200, {"returnStatus": "Y", "operationTime": ""}, 0),
+                (200, {"returnStatus": "N", "exceptionInfo": "临时拒绝"}, 0),
+                (200, {"returnStatus": "Y", "exceptionInfo": None, "operationTime": None}, 0),
+            ],
+            "API08": [
+                (200, {"returnStatus": "Y", "exceptionInfo": "", "operationTime": None}, 0),
+                (503, {"returnStatus": "N"}, 0),
+                (200, {"returnStatus": "Y"}, 0),
+            ],
+            "API10": [
+                (200, {"returnStatus": "Y", "exceptionInfo": None, "operationTime": ""}, 0),
+                (200, {"returnStatus": "N", "operationTime": None}, 0),
+                (200, {"returnStatus": "Y", "exceptionInfo": "", "operationTime": None}, 0),
+            ],
+        }
+        receiver = _LocalGinlongReceiver(responses=[item for api in api_codes for item in response_triplets[api]])
         suffix = uuid.uuid4().hex[:10]
         params = self.env["ir.config_parameter"].sudo()
 
@@ -4391,6 +4454,7 @@ class TestGinlongAPI(TransactionCase):
                 params.set_param("ginlong_apis.%s_callback_url" % api_code.lower(), endpoint)
                 first = getattr(order, method_name)()
                 self.assertEqual(first["params"]["type"], "success")
+                self.assertIn("成功；returnStatus=Y", first["params"]["message"])
                 after_first = len(receiver.records)
                 second = getattr(order, method_name)()
                 self.assertEqual(second["res_model"], "ginlong.api.callback.confirmation", api_code)
@@ -4407,17 +4471,24 @@ class TestGinlongAPI(TransactionCase):
                 self.assertEqual(third["res_model"], "ginlong.api.callback.confirmation", api_code)
                 repeated_wizard = self.env["ginlong.api.callback.confirmation"].browse(third["res_id"])
                 repeated = repeated_wizard.action_confirm()
-                self.assertEqual(repeated["params"]["type"], "success")
+                self.assertEqual(repeated["params"]["type"], "danger")
+                self.assertIn("失败；returnStatus=N", repeated["params"]["message"])
                 self.assertEqual(len(receiver.records), after_first + 1, "明确确认必须真实重发一次")
                 repeated_wizard.action_confirm()
                 self.assertEqual(len(receiver.records), after_first + 1, "同一确认重复点击不得二次发送")
+
+                # 明确 returnStatus=N 后再次点击可直接重试，Y 即使缺少可选字段仍成功。
+                retry = getattr(order, method_name)()
+                self.assertEqual(retry["params"]["type"], "success", api_code)
+                self.assertIn("成功；returnStatus=Y", retry["params"]["message"])
+                self.assertEqual(len(receiver.records), after_first + 2)
 
             received_counts = {}
             for received_record in receiver.records:
                 received_counts[received_record["path"].strip("/")] = (
                     received_counts.get(received_record["path"].strip("/"), 0) + 1
                 )
-            self.assertEqual(len(receiver.records), 10, received_counts)
+            self.assertEqual(len(receiver.records), 15, received_counts)
             received = {}
             for record in receiver.records:
                 self.assertEqual(record["headers"].get("Content-Type"), "application/json")
@@ -4439,13 +4510,23 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(received["API10"][0]["body"]["action"], "Add")
             self.assertEqual(received["API10"][0]["body"]["snList"][0]["productSN"], "HTTP-COUNT-SN-%s" % suffix)
 
-            # 每次实际发送都追加 API Log 和独立 Event；不重复回传的确认不写 HTTP Log。
-            expected_logs = {"API02": 2, "API04": 2, "API06": 2, "API08": 2, "API10": 2}
+            # 每次真实 HTTP 发送都追加一条 Log 和独立 Event；响应原文及结果状态一致。
+            expected_logs = {api: 3 for api in api_codes}
             for api_code, order, _method_name in callback_specs:
                 endpoint = receiver.url + "/%s" % api_code
                 logs = self.env["world.depot.api.log"].search([("request_path", "=", endpoint)], order="id")
                 self.assertEqual(len(logs), expected_logs[api_code], api_code)
-                self.assertTrue(all(row.success for row in logs), api_code)
+                self.assertEqual([row.success for row in logs], [True, False, True], api_code)
+                api_responses = [body for _status, body, _delay in response_triplets[api_code]]
+                expected_states = ["succeeded", "failed", "succeeded"]
+                for row, body, expected_state in zip(logs, api_responses, expected_states):
+                    raw = json.dumps(body, ensure_ascii=False)
+                    self.assertEqual(row.response_data, raw, api_code)
+                    self.assertIn("returnStatus=%s" % body["returnStatus"], row.msg)
+                    event_result = json.loads(row.ginlong_idempotency_id.response_json)
+                    self.assertEqual(event_result["state"], expected_state, api_code)
+                    self.assertEqual(event_result["response_text"], raw, api_code)
+                    self.assertIn("returnStatus=%s" % body["returnStatus"], event_result["summary"])
                 if api_code == "API04":
                     self.assertTrue(all(row.source_record == inbound_picking for row in logs))
                 else:
@@ -4453,8 +4534,8 @@ class TestGinlongAPI(TransactionCase):
                 self.assertTrue(all(row.ginlong_idempotency_id for row in logs), api_code)
                 events = logs.mapped("ginlong_idempotency_id")
                 self.assertEqual(len(events), expected_logs[api_code], api_code)
-                self.assertTrue(all(event.state == "succeeded" for event in events), api_code)
-                self.assertEqual(len(events.filtered("parent_event_id")), 1, api_code)
+                self.assertEqual(events.mapped("state"), expected_states, api_code)
+                self.assertEqual(len(events.filtered("parent_event_id")), 2, api_code)
         finally:
             receiver.close()
 

@@ -42,7 +42,7 @@ def detail_row():
 class CallbackMockContractTests(unittest.TestCase):
     """通过真实 HTTP 请求确认 Mock 只对有效 Ginlong Payload 返回成功。"""
 
-    def _post(self, module, path, payload, fail_first=0):
+    def _post(self, module, path, payload, fail_first=0, response_override=None):
         """启动隔离的临时 Mock Listener，发送一次真实 POST 并读取捕获证据。"""
         with tempfile.TemporaryDirectory() as temporary_dir:
             previous_output = module.OUTPUT_FILE
@@ -53,6 +53,7 @@ class CallbackMockContractTests(unittest.TestCase):
             if module is API04:
                 server.request_count = 0
                 server.fail_first = fail_first
+            server.response_override = response_override
             thread = threading.Thread(target=server.serve_forever, daemon=True)
             thread.start()
             try:
@@ -148,6 +149,55 @@ class CallbackMockContractTests(unittest.TestCase):
         self.assertEqual(response["returnStatus"], "N")
         self.assertTrue(captured["accepted"])
         self.assertEqual(captured["httpStatus"], 503)
+
+    def test_all_five_mocks_return_injected_optional_field_shapes_unchanged(self):
+        """验证五个 Strict Mock 可原样模拟缺失、null、空值及明确 N 响应。"""
+        samples = [
+            (API02, API02.EXPECTED_PATH, {
+                "inboundOrderNo": "MOCK-IN-002", "action": "UPDATE", "receiptConfirmed": "Y",
+            }),
+            (API04, API04.EXPECTED_PATH, {
+                "owner": "MOCK-OWNER", "action": "CREATE", "inboundOrderNo": "MOCK-IN-002",
+                "snList": [detail_row()],
+            }),
+            (OUTBOUND, "/API/WMS_JSON/TPL_Picking_Completed", {
+                "owner": "MOCK-OWNER", "action": "CREATE", "outboundOrderNo": "MOCK-OUT-002",
+                "palletQty": "1", "totalWeight": "1.25", "snList": [detail_row()],
+            }),
+            (OUTBOUND, "/API/WMS_JSON/TPL_Shipment_Completed", {
+                "outboundOrderNo": "MOCK-OUT-002", "action": "CREATE", "shipmentConfirmed": "Y",
+            }),
+            (OUTBOUND, "/API/WMS_JSON/TPL_Stocktaking_Completed", {
+                "owner": "MOCK-OWNER", "action": "Add", "countOrderNo": "MOCK-COUNT-002",
+                "snList": [detail_row()],
+            }),
+        ]
+        responses = [
+            {"returnStatus": "Y"},
+            {"returnStatus": "Y", "exceptionInfo": None, "operationTime": None},
+            {"returnStatus": "Y", "exceptionInfo": "", "operationTime": ""},
+            {"returnStatus": "N"},
+            {"returnStatus": "N", "exceptionInfo": None, "operationTime": ""},
+        ]
+        for (module, path, payload), expected in zip(samples, responses):
+            with self.subTest(path=path, response=expected):
+                status, actual, captured = self._post(
+                    module, path, payload, response_override=expected,
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(actual, expected)
+                self.assertEqual(captured["mockResponse"], expected)
+                self.assertTrue(captured["accepted"])
+
+    def test_invalid_payload_cannot_be_marked_successful_by_response_override(self):
+        """验证响应夹具不能覆盖 Strict Mock 对无效请求的拒绝。"""
+        status, response, captured = self._post(
+            API02, API02.EXPECTED_PATH, {"inboundOrderNo": "MOCK-IN-003"},
+            response_override={"returnStatus": "Y"},
+        )
+        self.assertEqual(status, 200)
+        self.assertEqual(response["returnStatus"], "N")
+        self.assertFalse(captured["accepted"])
 
 
 if __name__ == "__main__":

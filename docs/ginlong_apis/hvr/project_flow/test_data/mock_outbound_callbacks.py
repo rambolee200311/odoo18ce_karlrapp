@@ -144,11 +144,16 @@ class OutboundCallbackHandler(BaseHTTPRequestHandler):
 
         received_at = datetime.now().astimezone()
         validation_errors = validate_payload(self.path, payload)
-        response = {
+        default_response = {
             "returnStatus": "N" if validation_errors else "Y",
             "exceptionInfo": "MOCK01: invalid payload" if validation_errors else "OK",
             "operationTime": received_at.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        # 自动化契约测试可让 Mock 原样回送不同 returnStatus 及可选字段形态；
+        # 无效请求仍固定返回拒绝，不能由响应夹具伪装成已接受。
+        response_override = getattr(self.server, "response_override", None)
+        response = (response_override if not validation_errors and
+                    isinstance(response_override, dict) else default_response)
         record = {
             "receivedAt": received_at.isoformat(timespec="seconds"),
             "method": "POST",

@@ -100,13 +100,18 @@ class API04MockHandler(BaseHTTPRequestHandler):
         with write_lock:
             self.server.request_count += 1
             fail = not validation_errors and self.server.request_count <= self.server.fail_first
-            response = (
+            default_response = (
                 {"returnStatus": "N", "exceptionInfo": "MOCK01: invalid payload", "operationTime": received_at.strftime("%Y-%m-%d %H:%M:%S")}
                 if validation_errors else
                 {"returnStatus": "N", "exceptionInfo": "MOCK01: temporary failure", "operationTime": received_at.strftime("%Y-%m-%d %H:%M:%S")}
                 if fail else
                 {"returnStatus": "Y", "exceptionInfo": "OK", "operationTime": received_at.strftime("%Y-%m-%d %H:%M:%S")}
             )
+            # 有效请求可注入 Ginlong 原样响应，供回传解析契约覆盖可选字段场景。
+            # 既有 fail-first 和无效报文拒绝优先，防止测试夹具绕过 Mock 验证。
+            response_override = getattr(self.server, "response_override", None)
+            response = (response_override if not validation_errors and not fail and
+                        isinstance(response_override, dict) else default_response)
             record = {
                 "receivedAt": received_at.isoformat(timespec="seconds"),
                 "method": "POST",

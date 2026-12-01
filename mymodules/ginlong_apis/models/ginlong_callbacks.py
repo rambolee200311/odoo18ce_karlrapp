@@ -11,9 +11,8 @@ from odoo.exceptions import UserError
 from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 
 from .. import idempotency
-from ..validators.required_validator import RequiredFieldError
-from ..validators.type_validator import FieldTypeValidationError
 from ..validators.payload_validator import validate_payload
+from ..response_parser import parse_callback_response
 
 
 _logger = logging.getLogger(__name__)
@@ -325,7 +324,8 @@ def _redact_endpoint_secrets(value, endpoint):
 
 
 def _write_api_log(order, api_code, endpoint, payload, response_text, status_code, error,
-                   source_record=None, source_label=None, idempotency_record=None):
+                   source_record=None, source_label=None, idempotency_record=None,
+                   outcome_state=None, outcome_summary=None):
     """向现有 WorldDepot API 日志追加一次发送尝试及来源单据引用。
 
     参数：
@@ -338,12 +338,25 @@ def _write_api_log(order, api_code, endpoint, payload, response_text, status_cod
         error: 发送或业务错误文本。
         source_record: 可选的具体来源记录；API04 使用该 Picking 关联事件日志。
         source_label: 可选的业务来源标签，便于区分同一订单下的分批尝试。
+        outcome_state: 已解析的 Ginlong 业务结果；HTTP 状态码不覆盖 returnStatus 判定。
+        outcome_summary: 通用响应解析器生成的摘要，与 Event 及业务页面保持一致。
     """
     project = getattr(order, "project_id", False) or getattr(order, "project", False)
     request_data = json.dumps(payload, ensure_ascii=False) if payload is not None else ""
     safe_endpoint = _safe_endpoint_for_log(endpoint)
     safe_response = _redact_endpoint_secrets(response_text or "", endpoint)
     safe_error = _redact_endpoint_secrets(error or "", endpoint)
+    # 旧记录补录和兼容入口有时只传原始 HTTP 响应；此时也必须由统一解析器
+    # 推导状态和摘要，避免 API Log 与 Event/UI 对同一报文给出不同结论。
+    parsed_response = False
+    if outcome_state is None and (response_text or status_code is not None):
+        parsed_response = parse_callback_response(response_text or "")
+        outcome_state = parsed_response["state"]
+    summary = outcome_summary or (parsed_response and parsed_response["summary"]) or ""
+    safe_summary = _redact_endpoint_secrets(summary, endpoint)
+    # 对真实 HTTP 响应以统一解析器给出的业务结果写日志；仅对发送前被阻止的
+    # 记录保留原有失败默认值，避免 HTTP 状态码与 returnStatus 产生相反结论。
+    business_success = outcome_state == "succeeded"
     order.env["world.depot.api.log"].sudo().create({
         "project_id": project.id if project else False,
         "request_source": "Odoo user: %s" % order.env.user.login,
@@ -354,11 +367,12 @@ def _write_api_log(order, api_code, endpoint, payload, response_text, status_cod
         "request_data": request_data,
         "response_data": safe_response,
         "exception_details": safe_error or False,
-        "status": "success" if status_code and 200 <= status_code < 300 and not safe_error else "error",
-        "success": bool(status_code and 200 <= status_code < 300 and not safe_error),
+        "status": "success" if business_success else "error",
+        "success": business_success,
         "code": str(status_code or "BLOCKED"),
-        "msg": safe_error or (("%s：" % source_label) if source_label else "") +
-               ("HTTP %s" % status_code if status_code else "%s 回传未发送" % api_code),
+        "msg": safe_summary or safe_error or (("%s：" % source_label) if source_label else "") +
+               ("Ginlong returnStatus=Y" if business_success else
+                ("HTTP %s" % status_code if status_code else "%s 回传未发送" % api_code)),
         "data": safe_response,
     })
 
@@ -414,35 +428,14 @@ def _callback_candidates(order, api_code):
     return candidates
 
 
-def _callback_outcome(response, api_code):
-    """按 V3.2 回应证据区分确定成功、确定拒绝及结果未知。
+def _callback_outcome(response, api_code=None):
+    """以通用响应解析器分类业务结果，保留 HTTP 原文及状态码供审计。
 
-    只有符合成功响应契约的 2xx/Y，以及明确返回 returnStatus=N 的拒绝
-    才能定类；普通 HTTP 错误码或不完整回应不能证明对端没有处理请求。
+    api_code 为兼容既有内部调用保留，不参与不同接口的响应规则。
     """
-    try:
-        data = response.json()
-    except (TypeError, ValueError):
-        data = None
-    # 只有契约明确返回 N 才能确认 Ginlong 拒绝；超时、5xx 或无效响应均可能已处理。
-    if isinstance(data, dict) and str(data.get("returnStatus") or "").strip().casefold() == "n":
-        return {"state": "failed", "error": data.get("exceptionInfo") or _("Ginlong 明确拒绝本次回传。")}
-    if response.status_code >= 500:
-        return {"state": "unknown", "error": _("Ginlong HTTP 返回 5xx；对端是否处理无法确定。")}
-    if not 200 <= response.status_code < 300:
-        # 仅有 HTTP 状态码不能证明 Ginlong 业务 Handler 没有执行；只有协议明确的 N
-        # 才分类为可直接重试的失败，其他非 2xx 都保留未知并交由用户确认。
-        return {"state": "unknown", "error": _("Ginlong HTTP 返回状态 %s，无法确认对端是否处理。") % response.status_code}
-    if not isinstance(data, dict):
-        return {"state": "unknown", "error": _("Ginlong 已返回 HTTP 响应，但响应内容无法确认处理结果。")}
-    try:
-        validate_payload(api_code, data, direction="response")
-    except (RequiredFieldError, FieldTypeValidationError) as exc:
-        return {"state": "unknown", "error": _("Ginlong 响应不完整，无法确定对端处理结果：%s") % exc}
-    return_status = str(data.get("returnStatus") or "").strip().casefold()
-    if return_status == "y":
-        return {"state": "succeeded", "error": False}
-    return {"state": "unknown", "error": _("Ginlong 响应未能明确确认成功或拒绝。")}
+    outcome = parse_callback_response(getattr(response, "text", "") or "")
+    outcome["status_code"] = getattr(response, "status_code", None)
+    return outcome
 
 
 def _candidate_snapshot(order, api_code, candidate, status):
@@ -482,13 +475,20 @@ def _callback_confirmation_action(order, api_code, candidates, classifications):
             response_data = json.loads(response_text) if response_text else {}
             if isinstance(response_data, dict):
                 response_summary = "; ".join(
-                    "%s=%s" % (key, response_data[key])
+                    "%s=%s" % (
+                        key,
+                        "<缺失>" if key not in response_data else
+                        "null" if response_data[key] is None else
+                        "<空字符串>" if response_data[key] == "" else
+                        response_data[key],
+                    )
                     for key in ("returnStatus", "exceptionInfo", "operationTime")
-                    if response_data.get(key) not in (None, "")
                 )
         except (TypeError, ValueError):
             response_summary = ""
-        result_text = error or response_summary or ("已收到成功结果" if status == "succeeded" else "")
+        result_text = (result.get("summary") if isinstance(result, dict) else False) or error or response_summary or (
+            "已收到成功结果" if status == "succeeded" else ""
+        )
         display_lines.append("%s：%s；上次时间：%s%s" % (
             snapshot["label"], status, when, ("；结果：%s" % result_text) if result_text else "",
         ))
@@ -551,7 +551,8 @@ def _send_callback_candidate(order, api_code, url, candidate, invoked_at,
             return {"state": "unknown", "status_code": None, "response_text": "", "error": str(exc)}
         outcome = _callback_outcome(response, api_code)
         return {"state": outcome["state"], "status_code": response.status_code,
-                "response_text": response.text or "", "error": outcome["error"]}
+                "response_text": response.text or "", "error": outcome["error"],
+                "summary": outcome["summary"]}
 
     execution = idempotency.execute_callback_event(
         order.env, api_code, payload, candidate["context"], candidate["source"], send_once,
@@ -567,6 +568,8 @@ def _send_callback_candidate(order, api_code, url, candidate, invoked_at,
         outcome.get("status_code"), outcome.get("error") or False,
         source_record=candidate["source"], source_label=candidate["label"],
         idempotency_record=execution["record"],
+        outcome_state=outcome["state"],
+        outcome_summary=outcome.get("summary"),
     )
     return execution
 
@@ -598,6 +601,7 @@ def _process_confirmable_callbacks(order, api_code, url, candidates, invoked_at,
     sent = 0
     skipped = 0
     failures = []
+    results = []
     for candidate, classification in zip(candidates, classifications):
         status = classification["state"]
         snapshot = snapshot_by_key.get(classification.get("stable_key"))
@@ -642,8 +646,12 @@ def _process_confirmable_callbacks(order, api_code, url, candidates, invoked_at,
         )
         if execution["sent"]:
             sent += 1
+            result = execution.get("result") or {}
+            results.append("%s：%s" % (
+                candidate["label"],
+                result.get("summary") or result.get("state") or execution["state"],
+            ))
             if execution["state"] != "succeeded":
-                result = execution.get("result") or {}
                 failures.append("%s：%s" % (candidate["label"], result.get("error") or execution["state"]))
         else:
             skipped += 1
@@ -654,7 +662,10 @@ def _process_confirmable_callbacks(order, api_code, url, candidates, invoked_at,
     message = _("本次实际发送 %(sent)s 个事件，未发送/跳过 %(skipped)s 个。") % {
         "sent": sent, "skipped": skipped,
     }
+    if results:
+        message += "\n" + "\n".join(results)
     if failures:
+        # failures 补充错误原因；已发送结果摘要已在上方逐项显示。
         message += "\n" + "\n".join(failures)
     return _callback_notification(message, success=not failures and sent > 0)
 

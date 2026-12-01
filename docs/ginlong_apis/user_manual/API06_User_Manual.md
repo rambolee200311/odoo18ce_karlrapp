@@ -44,6 +44,8 @@
 - 失败时先看页面错误和 API 日志详情，再修正 Endpoint 或源业务记录；保存后重新执行对应回传按钮。
 - 当前 Payload 已成功回传时再次点击会显示历史成功信息及重复处理提示；结果未知时会提示接收方可能已处理。点击“确定重复回传”才会对所选范围实际 POST；点击“不重复回传”不发送。多 Picking 时默认“仅回传未成功项”，也可选择“回传全部”。明确失败无需确认即可重试。修正 Endpoint、缺失的作业人员/时间或业务数据并保存后，再点击按钮。每次实际发送均追加 API Event 和 API Log。
 
+- **回传结果判定：** `returnStatus=Y` 表示成功，`returnStatus=N` 表示失败；`exceptionInfo`、`operationTime` 缺失、null 或空字符串不改变结果。`returnStatus` 缺失/非法、响应无法解析或不是 JSON 对象时显示“结果未知”，按页面提示确认后再重试。页面、API Event 与 API Log 使用同一结果分类；API Log 保留原始响应正文供管理员查看。
+
 ## 8. 操作页面截图
 
 ![出库订单的 API06 汇总字段与回传入口。](screenshots/api06_outbound_callback.png)

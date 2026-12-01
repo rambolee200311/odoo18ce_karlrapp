@@ -13,6 +13,7 @@ from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from psycopg2 import IntegrityError
 
 from .errors import make_error
+from .response_parser import parse_callback_response
 
 _logger = logging.getLogger(__name__)
 _MISSING = object()
@@ -286,31 +287,17 @@ def _legacy_callback_log(env, api_code, fingerprint, source_record):
 
 def _legacy_log_outcome(log, api_code):
     """依据旧 API Log 中实际 HTTP 证据分类，无法定论时保守归为未知。"""
-    if log.success:
-        return "succeeded"
-    try:
-        response = json.loads(log.response_data or log.data or "")
-    except (TypeError, ValueError):
-        response = None
-    if isinstance(response, dict):
-        status = str(response.get("returnStatus") or "").strip().casefold()
-        if status == "n":
-            return "failed"
-    else:
-        status = ""
+    response_text = log.response_data or log.data or ""
+    if response_text:
+        # 新旧回传统一由 returnStatus 定义业务结果；历史 success 标记和 HTTP
+        # 状态码仅作传输证据，不能覆盖 Ginlong 明确返回的 Y/N 或未知结果。
+        return parse_callback_response(response_text)["state"]
     if log.code and str(log.code).isdigit():
         status_code = int(log.code)
         if status_code >= 500 or not 200 <= status_code < 300:
             return "unknown"
     else:
         status_code = 0
-    if status == "y":
-        try:
-            from .validators.payload_validator import validate_payload
-            validate_payload(api_code, response, direction="response")
-        except (ImportError, ValueError):
-            return "unknown"
-        return "succeeded"
     # BLOCKED 表示客户端在发出 HTTP 前拦截，唯有网络异常仍可能已到达对端。
     if str(log.code or "").upper() == "BLOCKED":
         detail = (log.exception_details or "").casefold()
@@ -320,6 +307,7 @@ def _legacy_log_outcome(log, api_code):
             return "unknown"
         return "failed"
     if status_code:
+        # 无响应正文时，HTTP 2xx 也不能代替 returnStatus 作为业务成功证据。
         return "unknown"
     detail = (log.exception_details or "").casefold()
     if any(token in detail for token in (

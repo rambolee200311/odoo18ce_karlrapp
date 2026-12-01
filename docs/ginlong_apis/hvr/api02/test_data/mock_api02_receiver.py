@@ -74,11 +74,17 @@ class API02MockHandler(BaseHTTPRequestHandler):
         # 按协议校验后再返回成功，防止任意 JSON 对象被误认为通过 HVR。
         validation_errors = validate_payload(payload)
         received_at = datetime.now().astimezone()
-        response = {
+        default_response = {
             "returnStatus": "N" if validation_errors else "Y",
             "exceptionInfo": "MOCK01: invalid payload" if validation_errors else "OK",
             "operationTime": received_at.strftime("%Y-%m-%d %H:%M:%S"),
         }
+        # 测试可注入 Ginlong 原样响应，覆盖可选回包字段缺失、null 和空值。
+        # 无效请求始终返回校验拒绝，避免响应夹具掩盖 Mock 的契约校验。
+        response_override = getattr(self.server, "response_override", None)
+        response = (response_override if not validation_errors and
+                    isinstance(response_override, dict)
+                    else default_response)
         record = {
             "receivedAt": received_at.isoformat(timespec="seconds"),
             "method": "POST",

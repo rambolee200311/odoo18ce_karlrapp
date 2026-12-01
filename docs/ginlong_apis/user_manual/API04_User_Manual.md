@@ -44,6 +44,8 @@ Ginlong 收到本次 Done Picking 的实际收货行。Payload 不从 API01 预�
 - 失败时先看页面错误和 API 日志详情，再修正 Endpoint 或源业务记录；保存后重新执行对应回传按钮。
 - 相同 Picking/报文已成功回传时点击按钮会显示历史成功信息及重复处理提示；结果未知时会显示对端可能已处理的风险提示。点击“确定重复回传”会对所选范围实际 POST，点击“不重复回传”不发送。多 Picking 时默认范围为“仅回传未成功项”，可选“回传全部”；明确失败无需确认即可重试。每次实际发送都追加 API Event 和 API Log，历史记录不覆盖。一步入库订单通常只有一个 Picking 事件。
 
+- **回传结果判定：** `returnStatus=Y` 表示成功，`returnStatus=N` 表示失败；`exceptionInfo`、`operationTime` 缺失、null 或空字符串不改变结果。`returnStatus` 缺失/非法、响应无法解析或不是 JSON 对象时显示“结果未知”，按页面提示确认后再重试。页面、API Event 与 API Log 使用同一结果分类；API Log 保留原始响应正文供管理员查看。
+
 ## 8. 操作页面截图
 
 ![同一入库订单的 API04 区域及关联实际 Picking 状态。](screenshots/api04_inbound_callback.png)
