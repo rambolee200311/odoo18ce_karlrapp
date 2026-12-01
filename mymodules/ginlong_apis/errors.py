@@ -113,62 +113,15 @@ class GinlongAPIError(UserError):
         super().__init__(self.exception_info)
 
     def _format_exception_info(self):
-        """生成符合 Ginlong V3.2 长度限制的 `ErrorCode: ErrorMsg` 字符串。"""
-        max_length = int(get_error_catalog().get("exception_info_max_length", 40))
-        prefix = "%s: " % self.error_code
-        message_budget = max(0, max_length - len(prefix))
-        if self.error_code in {"REQ01", "TYP01"}:
-            labels = (
-                ("缺失字段: ", "空值字段: ", "类型错误字段: ")
-                if self.error_code == "REQ01"
-                else ("类型错误字段: ",)
-            )
-            for label in labels:
-                if not self.public_message.startswith(label):
-                    continue
-                # 只在完整字段名边界上截取；剩余字段用省略号表示，完整清单仍保留在日志诊断中。
-                first_group, separator, remaining_groups = self.public_message.partition("; ")
-                names = [name.strip() for name in first_group[len(label):].split(", ") if name.strip()]
-                names_budget = max(0, message_budget - len(label))
-                selected = []
-                omitted = bool(separator)
-                for index, name in enumerate(names):
-                    candidate = ", ".join(selected + [name])
-                    more_names = index < len(names) - 1
-                    reserve = len(", ...") if more_names or omitted else 0
-                    if len(candidate) + reserve > names_budget:
-                        omitted = True
-                        break
-                    selected.append(name)
-                if len(selected) < len(names):
-                    omitted = True
-                compact_names = ", ".join(selected)
-                if omitted:
-                    compact_names = (compact_names + ", " if compact_names else "") + "..."
-                return prefix + label + compact_names
-        if len(self.public_message) <= message_budget:
-            return prefix + self.public_message
+        """生成符合 Ginlong 4000 字符限制的错误文本。
 
-        # 先保留错误类型及其后的完整字段/属性名，再用省略号提示消息还有内容。
-        # BUS01 的动态产品码、SN 等值只保留到完整逗号分隔项边界；详细值仍在日志中。
-        issue_label, separator, remainder = self.public_message.partition(": ")
-        if separator:
-            head = issue_label + ": "
-            remaining_budget = max(0, message_budget - len(head))
-            if len(head) >= message_budget:
-                return prefix + self.public_message[:max(0, message_budget - 3)] + "..."
-            selected = []
-            for item in remainder.split(", "):
-                candidate = ", ".join(selected + [item])
-                suffix = ", ..." if len(candidate) < len(remainder) else ""
-                if len(candidate) + len(suffix) > remaining_budget:
-                    break
-                selected.append(item)
-            shortened = ", ".join(selected)
-            if len(shortened) < len(remainder):
-                shortened = (shortened + ", " if shortened else "") + "..."
-            return prefix + head + shortened
-        return prefix + self.public_message[:max(0, message_budget - 3)] + "..."
+        超过上限时保留完整响应的前 3997 个字符，再追加 `...`；日志诊断不受此截断影响。
+        """
+        max_length = int(get_error_catalog().get("exception_info_max_length", 4000))
+        complete_message = "%s: %s" % (self.error_code, self.public_message)
+        if len(complete_message) <= max_length:
+            return complete_message
+        return complete_message[:max(0, max_length - 3)] + "..."
 
     def to_log_values(self):
         """返回 API 日志字段；错误码、消息和诊断分别保存。"""

@@ -1,50 +1,49 @@
-# API02 收货确认操作手册
+# API02 收货确认并回传操作手册
 
-适用对象：Odoo 仓库/订单操作人员。此手册描述真实业务页面操作；用户不需要查看或编辑原始 JSON。
+适用对象：Odoo 仓库/订单操作人员。业务用户只需在订单上执行一次业务操作，不需要组装或编辑 JSON。
 
 ## 1. 用途与操作时机
 
-在收货业务节点把入库订单当前的收货确认状态回传给 Ginlong。订单生命周期 State 与收货业务 Status 是两个字段；回传只读取 Status，不读取 Picking 或 实际作业行，也不改变库存。
+在入库业务收货确认节点，使用一个按钮同时记录 Odoo 收货确认并向 Ginlong 回传 `receiptConfirmed=Y`。订单生命周期 State 与收货业务 Status 是不同字段；此操作不改变生命周期 State、不创建 Picking、不移动库存。
 
 ## 2. 操作前置条件
 
-管理员在 Settings → Ginlong APIs 为对应 API 配置完整接收 URL，路径使用 V3.2 对应 Object ID。回传通过 HTTP POST、application/json 发送。操作人员不需要手工组装 JSON，也不应直接调用回传 URL。
-
-- API01 已创建且用户有权限查看的入库订单；管理员已在 Settings → Ginlong APIs 配置 API02 Endpoint。
+- API01 已创建且当前用户有权限操作的入库订单。
+- 订单未取消。已取消订单不能执行收货确认，也不能通过 API02 回传。
+- 管理员已在 Settings → Ginlong APIs 配置 API02 Endpoint。
 
 ## 3. 菜单与页面
 
 业务菜单路径：WorldDepot → Inbound → Orders。
 
-打开单据后进入“Ginlong 回传数据” Notebook。页面显示只读回传状态、最近回传时间和最近错误；实际数据仍来自现有订单、Picking 或实盘结果。
+打开入库订单后，使用标准订单表头中的 **“收货确认并回传锦浪”** 按钮。订单的“Ginlong 回传数据”页签只显示订单状态、最近回传成功情况、时间和错误，不再提供第二个收货确认回传按钮。
 
 ## 4. 操作步骤
 
-1. 进入 WorldDepot → Inbound → Orders，搜索并打开目标入库订单。
-2. 先按现有 WMS 流程确认订单；如本次尚未收货确认，订单业务 Status 应为 Planning。
-3. 打开 Ginlong 回传数据 Notebook，核对订单 Reference、State、Status 和只读回传摘要。
-4. 如需回传收货确认，返回订单标准业务操作区，点击“收货确认”。此操作把业务 Status 记为 Arrive 并在 Chatter 记录操作日志；不改变生命周期 State，也不创建/过账 Picking。
-5. 重新打开 Ginlong 回传数据页，核对 Status 后点击“回传锦浪：收货确认”。
+1. 进入 WorldDepot → Inbound → Orders，搜索并打开需要确认的入库订单。
+2. 核对订单号、货主和订单状态；确认该订单没有取消。
+3. 在订单表头点击一次 **“收货确认并回传锦浪”**。
+4. 首次操作时，系统先将收货业务 Status 设为 Arrive，在订单 Chatter 记录收货确认操作，再向 Ginlong 发送 API02。
+5. 在“Ginlong 回传数据”页签查看最近回传结果；需要查看请求、响应或详细错误时，到 WorldDepot → Ginlong APIs → API 日志查询。
 
 ## 5. 业务结果与库存影响
 
-Planning 映射 receiptConfirmed=N；Arrive 或 Inbound 映射 Y。回传按钮本身不改变订单 State、Status 或库存。收货确认业务操作应在 Chatter 留下状态变化、操作人与时间。
+- API02 请求的 `receiptConfirmed` 固定为 `Y`。订单收货业务状态变为 Arrive；订单生命周期 State 保持原值。
+- 业务确认记录和操作日志先于 HTTP 回传发生。即使回传失败，已完成的收货确认也会保留。
+- API02 不依赖 Picking、move line 或收货明细，不创建 Picking、不改变物理库存。
+- 已取消订单的按钮隐藏；即使通过其他入口直接调用，服务端也会拒绝操作。
 
-## 6. 回传内容核对
+## 6. 回传结果和重试
 
-业务用户无需打开 JSON 编辑器。核对订单号及订单 Status：Planning 应回传“未收货确认”，Arrive/Inbound 应回传“已收货确认”。管理员/接口人员可在 Ginlong APIs → API 日志查看实际发送字段和结果。
+- 成功时，订单页签显示最近成功状态及回传时间。
+- Ginlong 明确返回失败时，状态仍保持 Arrive。修正 Endpoint 或处理完连接问题后，再点击同一个按钮即可重试。此时系统只重新发送 API02，不会重复执行收货确认或新增收货操作日志。
+- 上次结果未知或当前 Payload 已成功时，系统按现有重复回传确认流程显示风险信息。选择“确定重复回传”才会真实发送新请求；选择“不重复回传”则不发送。重复发送不会再次执行收货确认。
+- 每次实际 HTTP 请求均追加独立 API Event 和 API Log；历史记录保留。只有实际发送才产生 HTTP 回传日志。
 
-## 7. 成功、失败与重复回传
+## 7. API08 操作方式的一致性
 
-- 成功时页面显示本次回传结果；订单/作业记录上的只读“最近成功、时间、错误”区域可查看最近状态。必要时刷新并重新打开单据读取最新值。
-- 每次实际 HTTP 请求均追加一条 API 日志；查看路径为 Ginlong APIs → API 日志，按 API 编号、业务单号或状态搜索。历史日志保留。
-- 失败时先看页面错误和 API 日志详情，再修正 Endpoint 或源业务记录；保存后重新执行对应回传按钮。
-- 相同 Payload 已成功回传时再次点击会打开确认窗口，并提示接收方可能重复处理。只有点击“确定重复回传”才会实际重新发送；点击“不重复回传”只关闭窗口，不发送请求。上次结果未知时会显示接收方可能已处理的风险提示，仍使用相同两个按钮决定是否重发。明确失败时再次点击回传按钮会直接重试，不弹确认窗口。每次实际发送均追加 API Event 和 API Log。
+API08 也使用一个业务按钮同时完成订单离仓状态操作和 Ginlong 回传。API02 与 API08 都不要求用户先单独改状态，再到页签执行第二个回传按钮；两者仍按各自业务事实和已有 Picking 前置条件工作。
 
-- **回传结果判定：** `returnStatus=Y` 表示成功，`returnStatus=N` 表示失败；`exceptionInfo`、`operationTime` 缺失、null 或空字符串不改变结果。`returnStatus` 缺失/非法、响应无法解析或不是 JSON 对象时显示“结果未知”，按页面提示确认后再重试。页面、API Event 与 API Log 使用同一结果分类；API Log 保留原始响应正文供管理员查看。
+## 回传错误信息长度
 
-## 8. 操作页面截图
-
-![入库订单的 Ginlong 回传数据页：收货业务状态和 API02 按钮。](screenshots/api02_inbound_callback.png)
-
-> 截图来自实际 Odoo 业务页面。订单号、货主、产品、托盘及其他测试标识已遮盖；界面字段和按钮保持可见。
+- Ginlong `exceptionInfo` 可包含最多 4000 个字符；超过上限时保留前 3997 个字符并追加 `...`；完整错误详情和完整原始响应保存在 API 日志中，管理员可在日志详情中查看。

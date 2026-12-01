@@ -1,6 +1,6 @@
 {
-  "version": 2,
-  "exception_info_max_length": 40,
+  "version": 3,
+  "exception_info_max_length": 4000,
   "errors": {
     "REQ01": {
       "message": "{summary}",

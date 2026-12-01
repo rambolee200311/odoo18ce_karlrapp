@@ -216,22 +216,20 @@ def _details_confirmation_status(details, field_name, label):
 
 
 def _api02_payload(order):
-    """从入库 Order 的业务状态生成 API02 订单级确认报文。
+    """从已确认收货的入库 Order 生成 API02 订单级报文。
 
     参数：
         order: 已保存的 WorldDepot 入库单。
 
     返回：
-        含订单号、UPDATE Action 和状态映射结果的字典。
+        含订单号、UPDATE Action 和 `receiptConfirmed=Y` 的字典。
     """
-    status_map = {"planning": "N", "arrive": "Y", "inbound": "Y"}
-    confirmed = status_map.get(order.status)
-    if confirmed is None:
-        raise UserError(_("API02 入库单 %s 的收货状态无法映射：%s") % (order.display_name, order.status or "空值"))
+    if order.status not in {"arrive", "inbound"}:
+        raise UserError(_("API02 入库单 %s 尚未确认收货。") % order.display_name)
     return {
         "inboundOrderNo": order.reference,
         "action": _canonical_action("API02"),
-        "receiptConfirmed": confirmed,
+        "receiptConfirmed": "Y",
     }
 
 
@@ -754,11 +752,20 @@ class InboundOrder(models.Model):
                 )
 
     def action_ginlong_api02(self):
-        """手动发送当前入库单的收货确认状态。
+        """一次完成收货业务确认和 API02 回传。
+
+        真实收货确认在发送前落到订单业务状态并记录 Chatter；后续发送失败时，
+        已确认的业务事实保留。用户重试时状态已是 arrive/inbound，因此只重发 Y，
+        不再次执行或重复记录收货确认操作。
 
         返回：
             显示本次同步回传成功或失败结果的客户端通知 Action。
         """
+        self.ensure_one()
+        if self.state == "cancel":
+            raise UserError(_("已取消的入库订单不能执行收货确认并回传锦浪。"))
+        if self.status not in {"arrive", "inbound"}:
+            self.action_mark_arrived()
         return send_callback(self, "API02")
 
     def action_ginlong_api04(self):

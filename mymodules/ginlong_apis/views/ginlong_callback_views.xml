@@ -1,21 +1,25 @@
 <?xml version="1.0" encoding="utf-8"?>
 <odoo>
-    <!-- 入库 Order 的 Ginlong 回传按钮放在专用 Notebook 页；WMS 业务操作仍保留在标准表头。 -->
+    <!-- 收货确认与 API02 合并为标准表头上的单一业务按钮。 -->
     <record id="view_inbound_order_form_ginlong_callbacks" model="ir.ui.view">
         <field name="name">inbound.order.form.ginlong.callbacks</field>
         <field name="model">world.depot.inbound.order</field>
         <field name="inherit_id" ref="worlddepot.view_inbound_order_form"/>
         <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_mark_arrived']" position="replace">
+                <button name="action_ginlong_api02" type="object"
+                        string="收货确认并回传锦浪" class="btn-primary"
+                        invisible="state == 'cancel'"/>
+            </xpath>
             <xpath expr="//notebook" position="inside">
                 <page string="Ginlong 回传数据" name="ginlong_callback_data">
                     <group>
                         <group string="API02 收货确认">
-                            <button name="action_ginlong_api02" type="object" string="回传锦浪：收货确认" class="oe_highlight"/>
                             <field name="reference" readonly="1"/>
                             <field name="ginlong_owner_id" readonly="1"/>
                             <field name="state" readonly="1"/>
                             <field name="status" readonly="1"/>
-                            <div class="o_form_label">Action：UPDATE；planning→N，arrive/inbound→Y</div>
+                            <div class="text-muted">点击订单表头“收货确认并回传锦浪”后，系统先记录收货确认，再发送 receiptConfirmed=Y；已取消订单不可执行。</div>
                             <field name="ginlong_api02_last_success" readonly="1" string="最近回传成功"/>
                             <field name="ginlong_api02_last_time" readonly="1" string="最近回传时间"/>
                             <field name="ginlong_api02_last_error" readonly="1" string="最近错误"/>

@@ -7,7 +7,8 @@
     "action_rules": "API01/03/05 使用当前已提供的 Action 矩阵；API07 为 actionless Upsert；明细 Delete 不要求携带。",
     "type_column": "Q",
     "length_column": "R",
-    "date_format": "yyyy-MM-dd HH:mm:ss（按 V3.2 示例及 Odoo DateTime 字符串）"
+    "date_format": "yyyy-MM-dd HH:mm:ss（按 V3.2 示例及 Odoo DateTime 字符串）",
+    "exception_info_length_override": "2026-12-01 Ginlong 联调确认：API01–API10 响应 exceptionInfo 上限 4000 字符；仅覆盖 exceptionInfo，其他字段长度继续依据 V3.2。"
   },
   "apis": {
     "API01": {
@@ -274,7 +275,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -366,7 +367,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -864,7 +865,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -1046,7 +1047,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -1319,7 +1320,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -1529,7 +1530,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -1740,7 +1741,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -1824,7 +1825,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -1899,7 +1900,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",
@@ -2136,7 +2137,7 @@
             },
             "description": "异常信息",
             "q_type": "VARCHAR",
-            "length": 40
+            "length": 4000
           },
           {
             "name": "operationTime",

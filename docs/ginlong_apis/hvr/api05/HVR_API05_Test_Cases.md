@@ -2,7 +2,7 @@
 
 > 项目主线请求和依赖见[统一仓库业务流程指南](../HVR_Project_Business_Flow_Guide.md)。本目录为 API05 请求校验专项；API05 成功只保存客户盘点计划，不能当作 Actual Results。主线完成 API05 后，必须由仓库实际盘点并保存 Actual Results，再运行 API10。
 
-所有实例以 JSON 文件为完整请求体，运行对应 curl 脚本。成功响应核对 `returnStatus=Y`、`exceptionInfo=OK`；失败响应核对 `returnStatus=N`、具体错误码/原因且不超过 40 字符，响应字段为 `returnStatus`、`exceptionInfo`、`operationTime`。
+所有实例以 JSON 文件为完整请求体，运行对应 curl 脚本。成功响应核对 `returnStatus=Y`、`exceptionInfo=OK`；失败响应核对 `returnStatus=N`、具体错误码/原因且不超过 4000 字符；超长时保留前 3997 个字符并追加 `...`，响应字段为 `returnStatus`、`exceptionInfo`、`operationTime`。
 
 ## 执行前置
 

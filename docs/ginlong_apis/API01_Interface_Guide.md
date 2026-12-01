@@ -182,14 +182,14 @@ API01 保存的是客户预报，不创建实际 Picking、库存移动、实际
 | 字段 | 类型 | 说明 |
 |---|---|---|
 | returnStatus | 字符串 | 成功为 Y；失败为 N。 |
-| exceptionInfo | 字符串，最多 40 字符 | 成功为 OK；失败为“错误码: 错误消息”。 |
+| exceptionInfo | 字符串，最多 4000 字符 | 成功为 OK；失败为“错误码: 错误消息”。 |
 | operationTime | 字符串 | 格式为 yyyy-MM-dd HH:mm:ss；不带时区偏移，时区口径见第 10 节。 |
 
 调用方应检查 returnStatus，不要只按 HTTP 状态码判断业务操作结果。业务接受或拒绝通常使用 HTTP 200；认证失败使用 HTTP 401；请求超限使用 HTTP 429 并提供 Retry-After；限流服务故障可返回 HTTP 503。系统级异常还可能通过 HTTP 5xx 返回。
 
 ## 8. 错误码与重试
 
-exceptionInfo 使用 ErrorCode: ErrorMsg 格式，最多 40 个字符。消息过长时可能缩短；程序逻辑应按错误码判断，不应解析中文消息。
+exceptionInfo 使用 ErrorCode: ErrorMsg 格式，最多 4000 个字符。超过上限时保留前 3997 个字符并追加 `...`；程序逻辑应按错误码判断，不应解析中文消息。
 
 | 错误码 | 含义 | 建议处理 |
 |---|---|---|

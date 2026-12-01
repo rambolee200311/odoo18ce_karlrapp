@@ -115,14 +115,6 @@ def _decimal_quantity(value, field_name):
         raise ValidationError("%s must be a decimal number" % field_name)
 
 
-def _short_sn_locator(value, max_length):
-    """为 40 字符协议错误响应生成可定位的短编码，完整值仍写入日志。"""
-    text = str(value or "-")
-    if len(text) <= max_length:
-        return text
-    return "…" + text[-(max_length - 1):]
-
-
 def _validate_sn_consistency(
     api_code, details, sn_list, products_by_code, sn_required_fields,
     allow_missing_non_serial_allocations=False,
@@ -238,10 +230,9 @@ def _validate_sn_consistency(
             continue
         if serial_managed and serial_quantity != Decimal("1"):
             # 一条 productSN 代表一件实物；总量相等不能替代逐条校验。
-            # 协议 exceptionInfo 最多 40 字符，响应显示产品码和托盘码尾部，完整值留给 API 日志。
+            # 新协议允许 4000 字符错误摘要，直接包含完整产品及托盘编码便于调用方定位。
             public_locator = "SN数量≠1 P=%s T=%s" % (
-                _short_sn_locator(product_code, 12),
-                _short_sn_locator(serial.get("palletCode"), 9),
+                product_code, serial.get("palletCode") or "-",
             )
             issues.append((
                 public_locator,

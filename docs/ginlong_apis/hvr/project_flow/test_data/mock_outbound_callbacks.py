@@ -18,6 +18,7 @@ ALLOWED_PATHS = {
 }
 OUTPUT_FILE = Path(__file__).with_name("outbound_received.jsonl")
 MAX_BODY_SIZE = 2 * 1024 * 1024
+MAX_EXCEPTION_INFO_LENGTH = 4000
 write_lock = Lock()
 
 _TOP_LEVEL_FIELDS = {
@@ -105,6 +106,18 @@ def validate_payload(path, payload):
     return errors
 
 
+def validate_response(response):
+    """校验 Mock 回包中的 exceptionInfo 字符长度与字段类型。"""
+    value = response.get("exceptionInfo") if isinstance(response, dict) else None
+    if value is None or value == "":
+        return []
+    if not isinstance(value, str):
+        return ["exceptionInfo:must be text or empty"]
+    if len(value) > MAX_EXCEPTION_INFO_LENGTH:
+        return ["exceptionInfo:exceeds 4000 characters"]
+    return []
+
+
 class OutboundCallbackHandler(BaseHTTPRequestHandler):
     """记录 Odoo 按钮发出的业务 JSON，并返回 Ginlong V3.2 三字段成功响应。"""
 
@@ -154,6 +167,13 @@ class OutboundCallbackHandler(BaseHTTPRequestHandler):
         response_override = getattr(self.server, "response_override", None)
         response = (response_override if not validation_errors and
                     isinstance(response_override, dict) else default_response)
+        response_errors = validate_response(response)
+        if response_errors:
+            response = {
+                "returnStatus": "N",
+                "exceptionInfo": "MOCK01: invalid response",
+                "operationTime": received_at.strftime("%Y-%m-%d %H:%M:%S"),
+            }
         record = {
             "receivedAt": received_at.isoformat(timespec="seconds"),
             "method": "POST",
@@ -162,6 +182,7 @@ class OutboundCallbackHandler(BaseHTTPRequestHandler):
             "payload": payload,
             "accepted": not validation_errors,
             "validationErrors": validation_errors,
+            "responseValidationErrors": response_errors,
             "httpStatus": 200,
             "mockResponse": response,
         }

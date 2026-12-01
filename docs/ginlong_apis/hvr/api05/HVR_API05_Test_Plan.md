@@ -9,7 +9,7 @@
 - Ginlong API05 接收客户盘点指令，保存到 `world.depot.stocktake.order`；盘点指令不等于仓库实盘结果。
 - `product.tracking == 'serial'` 的产品必须提供完整 SN 明细；`tracking != 'serial'` 的产品不强制提供 `snList`。
 - 对每个产品分别检查 SN 数量和等于 `details[].quantity`、SN 的 `productCode` 属于请求明细、同一产品不重复 SN。
-- 校验失败时不建立/修改盘点订单或成功幂等记录；完整错误写 API 日志，对外仅返回 Ginlong 错误三字段且 `exceptionInfo` 不超过 40 字符。
+- 校验失败时不建立/修改盘点订单或成功幂等记录；完整错误写 API 日志，对外仅返回 Ginlong 错误三字段且 `exceptionInfo` 不超过 4000 字符；超长时保留前 3997 个字符并追加 `...`。
 - API05 V3.2 对已提供的 SN 行要求六项字段齐全。API03 不在本 HVR 范围。
 - 本 HVR 不访问、不调整 `stock.quant`，也不创建实盘结果。
 

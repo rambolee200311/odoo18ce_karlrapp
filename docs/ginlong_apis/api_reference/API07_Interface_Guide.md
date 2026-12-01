@@ -101,7 +101,7 @@ Authorization 值不添加 Bearer 前缀。API Key、API Secret 和 Token 不得
 - productForm 仅支持原材料、半成品、成品；原材料不按 SN 管理，半成品/成品按 SN 管理。相同 productCode 在不同 owner 下必须保持共享属性一致；不一致时返回 BUS02，不覆盖现有属性。
 - 同一 `(owner, productCode)` 重复提交会命中同一产品：相同报文安全复用现有记录；不同报文更新现有记录，不因重复提交而拒绝或创建重复产品。归档组合重新 Upsert 会恢复原产品记录。
 - 可选文本字段省略或为 null 时不更新；空字符串作为提供的文本值处理。可选数值字段省略/null 不更新，合法数值 0 会更新；空字符串或非数值内容会被拒绝。
-- exceptionInfo 不超过 40 字符，格式为 `ErrorCode: ErrorMsg`。字段、业务、幂等错误通常为 HTTP 200 且 `returnStatus=N`；Token 无效/过期为 401，API 访问资格不足为 403，限流为 429（含 Retry-After），系统错误为 500。
+- exceptionInfo 不超过 4000 字符；超过上限时保留前 3997 个字符并追加 `...`，格式为 `ErrorCode: ErrorMsg`。字段、业务、幂等错误通常为 HTTP 200 且 `returnStatus=N`；Token 无效/过期为 401，API 访问资格不足为 403，限流为 429（含 Retry-After），系统错误为 500。
 - `operationTime` 格式为 `yyyy-MM-dd HH:mm:ss`；协议未定义时区，需接口双方确认。
 
 ## 6. 响应字段
@@ -111,7 +111,7 @@ Authorization 值不添加 Bearer 前缀。API Key、API Secret 和 Token 不得
 | 字段 | 类型 / 长度 | 必填 | 业务含义 |
 |---|---|---:|---|
 | returnStatus | VARCHAR(40) | 是 | 返回状态 |
-| exceptionInfo | VARCHAR(40) | 是 | 异常信息 |
+| exceptionInfo | VARCHAR(4000) | 是 | 异常信息 |
 | operationTime | DateTime(yyyy-MM-dd HH:mm:ss) | 是 | 操作时间 |
 
 

@@ -18,7 +18,7 @@ import requests
 from psycopg2 import IntegrityError
 
 from odoo import SUPERUSER_ID, api, fields
-from odoo.exceptions import AccessError, ValidationError
+from odoo.exceptions import AccessError, UserError, ValidationError
 from odoo.sql_db import Cursor, db_connect
 from odoo.service.model import PG_CONCURRENCY_EXCEPTIONS_TO_RETRY
 from odoo.tests import HttpCase, TransactionCase, tagged
@@ -32,7 +32,7 @@ from odoo.addons.worlddepot.controllers.hoymiles.product_lookup import _resolve_
 from odoo.addons.ginlong_apis import idempotency, rate_limiter
 from odoo.addons.ginlong_apis import response_parser
 from odoo.addons.ginlong_apis.product_identity import ginlong_internal_code
-from odoo.addons.ginlong_apis.validators import required_validator, type_validator
+from odoo.addons.ginlong_apis.validators import field_config, payload_validator, required_validator, type_validator
 
 
 class _LocalGinlongReceiver:
@@ -886,7 +886,7 @@ class TestGinlongAPI(TransactionCase):
         self.assertIn("Product code", log_model.values[0]["msg"])
         self.assertNotEqual(log_model.values[0]["msg"], "业务处理失败")
         self.assertIn("Product code", response_body["exceptionInfo"])
-        self.assertLessEqual(len(response_body["exceptionInfo"]), 40)
+        self.assertLessEqual(len(response_body["exceptionInfo"]), 4000)
         self.assertIn("OWNER-API03-LOG", log_model.values[0]["exception_details"])
         self.assertIn("GINLONG-PRODUCT-NOT-REGISTERED", log_model.values[0]["request_data"])
         self.assertFalse(self.env["world.depot.outbound.order"].search([
@@ -1020,7 +1020,7 @@ class TestGinlongAPI(TransactionCase):
         self.assertTrue(ambiguous_unit_error.exception.exception_info.startswith(
             "BUS05: Odoo计量单位名称不唯一: "
         ))
-        self.assertLessEqual(len(ambiguous_unit_error.exception.exception_info), 40)
+        self.assertLessEqual(len(ambiguous_unit_error.exception.exception_info), 4000)
         self.assertIn("GINLONG-API07-DUPLICATE-UOM", ambiguous_unit_error.exception.diagnostic_message)
         self.assertFalse(self.env["product.product"].sudo().search([
             ("ginlong_owner_code", "=", "OWNER-01"),
@@ -1265,7 +1265,7 @@ class TestGinlongAPI(TransactionCase):
         self.assertTrue(limited_body["exceptionInfo"].startswith("RATE01: "))
 
     def test_ginlong_error_catalog_uses_stable_configured_codes(self):
-        """验证通用错误目录包含组件码、配置消息和受限协议长度。"""
+        """验证通用错误目录包含组件码、配置消息和 4000 字符协议长度。"""
         expected = {
             "REQ01": "字段错误: test",
             "TYP01": "类型错误字段: test",
@@ -1291,7 +1291,7 @@ class TestGinlongAPI(TransactionCase):
             with self.subTest(error_code=error_code):
                 self.assertEqual(error.public_message, message)
                 self.assertTrue(error.exception_info.startswith(error_code + ": "))
-                self.assertLessEqual(len(error.exception_info), 40)
+                self.assertLessEqual(len(error.exception_info), 4000)
                 self.assertEqual(error.to_log_values()["code"], error_code)
                 self.assertEqual(error.to_log_values()["message"], message)
 
@@ -1300,7 +1300,7 @@ class TestGinlongAPI(TransactionCase):
             required_error.exception_info,
             "REQ01: 缺失字段: owner",
         )
-        self.assertLessEqual(len(required_error.exception_info), 40)
+        self.assertLessEqual(len(required_error.exception_info), 4000)
         multiple_required_error = ginlong_errors.make_error(
             "REQ01", details="owner is missing; productForm is missing",
         )
@@ -1318,9 +1318,9 @@ class TestGinlongAPI(TransactionCase):
         )
         self.assertEqual(
             long_required_error.exception_info,
-            "REQ01: 缺失字段: owner, productForm, ...",
+            "REQ01: 缺失字段: owner, productForm, specificationModel, details[0].productCode",
         )
-        self.assertLessEqual(len(long_required_error.exception_info), 40)
+        self.assertLessEqual(len(long_required_error.exception_info), 4000)
         self.assertIn("details[0].productCode is missing", long_required_error.diagnostic_message)
 
         single_type_error = ginlong_errors.make_error(
@@ -1343,9 +1343,9 @@ class TestGinlongAPI(TransactionCase):
         )
         self.assertEqual(
             long_type_error.exception_info,
-            "TYP01: 类型错误字段: weight, length, ...",
+            "TYP01: 类型错误字段: weight, length, details[0].productCode",
         )
-        self.assertLessEqual(len(long_type_error.exception_info), 40)
+        self.assertLessEqual(len(long_type_error.exception_info), 4000)
         self.assertIn("details[0].productCode must be decimal", long_type_error.diagnostic_message)
 
         business_error = ginlong_errors.make_error(
@@ -1358,7 +1358,59 @@ class TestGinlongAPI(TransactionCase):
         self.assertNotIn("private-token", business_error.public_message)
         self.assertNotIn("\n", business_error.public_message)
         self.assertNotIn("private-value", business_error.diagnostic_message)
-        self.assertLessEqual(len(business_error.exception_info), 40)
+        self.assertLessEqual(len(business_error.exception_info), 4000)
+
+    def test_exception_info_4000_boundary_and_overlong_log_retention(self):
+        """验证 4000 字符边界可完整返回，超长摘要受限而日志消息不截断。"""
+        max_length = ginlong_errors.get_error_catalog()["exception_info_max_length"]
+        self.assertEqual(max_length, 4000)
+        prefix = "BUS01: "
+        boundary_message = "边" * (max_length - len(prefix))
+        boundary_error = ginlong_errors.make_error(
+            "BUS01", message=boundary_message, details=boundary_message,
+        )
+        self.assertEqual(len(boundary_error.exception_info), 4000)
+        self.assertEqual(boundary_error.exception_info, prefix + boundary_message)
+
+        full_message = "超" * 5000
+        overlong_error = ginlong_errors.make_error(
+            "BUS01", message=full_message, details=full_message,
+        )
+        complete_message = prefix + full_message
+        self.assertEqual(len(overlong_error.exception_info), 4000)
+        self.assertEqual(overlong_error.exception_info, complete_message[:3997] + "...")
+        self.assertEqual(overlong_error.to_log_values()["message"], full_message)
+        self.assertIn(full_message, overlong_error.to_log_values()["details"])
+
+        typed_error = ginlong_errors.make_error(
+            "TYP01", details="; ".join(
+                "field_%04d invalid" % index for index in range(1000)
+            ),
+        )
+        self.assertEqual(len(typed_error.exception_info), 4000)
+        self.assertEqual(typed_error.exception_info[-3:], "...")
+
+    def test_all_api_response_schemas_accept_4000_character_exception_info(self):
+        """验证 API01–10 的 V3.2 响应配置均使用 4000 字符上限。"""
+        rules = field_config.get_field_rules()["apis"]
+        for api_code, api_config in rules.items():
+            response_schema = api_config["response"]
+            exception_rule = next(
+                (item for item in response_schema["fields"] if item["name"] == "exceptionInfo"),
+            )
+            with self.subTest(api=api_code):
+                self.assertEqual(exception_rule["length"], 4000)
+                response = {
+                    "returnStatus": "N",
+                    "exceptionInfo": "E" * 4000,
+                    "operationTime": "2026-12-01 12:00:00",
+                }
+                if api_code == "API09":
+                    response.update({
+                        "owner": "OWNER-01", "warehouse": "KRWH",
+                        "inventoryList": [{"productCode": "P-01", "quantity": 0}],
+                    })
+                payload_validator.validate_payload(api_code, response, direction="response")
 
     def test_outer_error_wrapper_preserves_business_reason(self):
         """验证未进入业务 Handler 的 Odoo UserError 仍返回安全的具体业务原因。"""
@@ -1654,6 +1706,9 @@ class TestGinlongAPI(TransactionCase):
         for view in (inbound_view, outbound_view, picking_view, count_view):
             self.assertIn("Ginlong 回传数据", view.arch_db)
         self.assertIn("action_ginlong_api04", inbound_view.arch_db)
+        self.assertIn("收货确认并回传锦浪", inbound_view.arch_db)
+        self.assertEqual(inbound_view.arch_db.count("action_ginlong_api02"), 1)
+        self.assertNotIn('string="回传锦浪：收货确认"', inbound_view.arch_db)
         self.assertIn("action_ginlong_api10", count_view.arch_db)
         self.assertNotIn("ginlong_callback_selected", inbound_view.arch_db)
         self.assertNotIn("ginlong_receipt_detail_ids", inbound_view.arch_db)
@@ -1663,8 +1718,8 @@ class TestGinlongAPI(TransactionCase):
         self.assertIn("确认离仓并回传锦浪", outbound_view.arch_db)
         self.assertIn("ginlong_pallet_qty_manual", outbound_view.arch_db)
         self.assertNotIn("ginlong_callback_selected", outbound_view.arch_db)
-    def test_api02_uses_order_status_and_logs_retry_without_picking(self):
-        """验证 API02 读取业务 status，不要求 Picking/收货子表且不改变 lifecycle state。"""
+    def test_api02_confirms_and_sends_once_then_retry_only_resends(self):
+        """验证 API02 单击先确认再发送 Y，失败重试不重复执行业务确认。"""
         result = services.api01(self.env, self.api_user, self._api01("GINLONG-CALLBACK-API02"))
         order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
         initial_state = order.state
@@ -1686,13 +1741,16 @@ class TestGinlongAPI(TransactionCase):
         ) as send:
             failed_action = order.action_ginlong_api02()
             self.assertEqual(failed_action["params"]["type"], "danger")
-            order.action_mark_arrived()
             self.assertEqual(order.state, initial_state)
             self.assertEqual(order.status, "arrive")
+            receipt_messages = order.message_ids.filtered(
+                lambda message: "收货确认状态已记录：" in (message.body or "")
+            )
+            self.assertEqual(len(receipt_messages), 1)
             action = order.action_ginlong_api02()
         self.assertEqual(send.call_count, 2)
         self.assertEqual(send.call_args_list[0].kwargs["json"], {
-            "inboundOrderNo": order.reference, "action": "UPDATE", "receiptConfirmed": "N",
+            "inboundOrderNo": order.reference, "action": "UPDATE", "receiptConfirmed": "Y",
         })
         self.assertEqual(send.call_args_list[1].kwargs["json"], {
             "inboundOrderNo": order.reference, "action": "UPDATE", "receiptConfirmed": "Y",
@@ -1704,27 +1762,54 @@ class TestGinlongAPI(TransactionCase):
         self.assertTrue(logs[1].success)
         self.assertEqual(logs[0].source_record, order)
         self.assertEqual(logs[1].source_record, order)
-        self.assertIn('"receiptConfirmed": "N"', logs[0].request_data)
+        self.assertIn('"receiptConfirmed": "Y"', logs[0].request_data)
         self.assertIn('"receiptConfirmed": "Y"', logs[1].request_data)
+        self.assertFalse(order.ginlong_stock_picking_ids)
+        payload = send.call_args_list[0].kwargs["json"]
+        stable_key, _fingerprint = idempotency.callback_event_identity(
+            "API02", payload, ginlong_callbacks._callback_context(order, "API02"),
+        )
+        events = self.env["ginlong.api.idempotency"].search([
+            ("api_code", "=", "API02"), ("stable_event_key", "=", stable_key),
+        ], order="id")
+        self.assertEqual([event.state for event in events], ["failed", "succeeded"])
         receipt_messages = order.message_ids.filtered(
             lambda message: "收货确认状态已记录：" in (message.body or "")
         )
-        self.assertTrue(receipt_messages)
+        self.assertEqual(len(receipt_messages), 1)
         self.assertIn("planning", receipt_messages[-1].body)
         self.assertIn("arrive", receipt_messages[-1].body)
 
-    def test_api02_status_mapping_preserves_order_lifecycle(self):
-        """验证三个现有收货状态的 API02 映射，并确认生命周期 state 不变。"""
+    def test_api02_payload_requires_receipt_confirmation_and_preserves_lifecycle(self):
+        """验证 API02 只从已确认收货状态生成 Y，且不改变生命周期 state。"""
         result = services.api01(self.env, self.api_user, self._api01("GINLONG-CALLBACK-API02-MAPPING"))
         order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
         original_state = order.state
-        for status, expected in (("planning", "N"), ("arrive", "Y"), ("inbound", "Y")):
+        with self.assertRaises(UserError):
+            ginlong_callbacks._api02_payload(order)
+        for status in ("arrive", "inbound"):
             order.write({"status": status})
-            self.assertEqual(ginlong_callbacks._api02_payload(order)["receiptConfirmed"], expected)
+            self.assertEqual(ginlong_callbacks._api02_payload(order)["receiptConfirmed"], "Y")
             self.assertEqual(order.state, original_state)
 
-    def test_api02_reads_order_status_and_api08_confirms_done_outbound_order(self):
-        """验证 API02 只读业务状态；API08 以 Done/outgoing Picking 确认订单状态并回传。"""
+    def test_api02_cancelled_order_cannot_be_confirmed_or_sent(self):
+        """验证已取消订单不能执行收货确认，也不会对 Ginlong 发 HTTP 请求。"""
+        result = services.api01(self.env, self.api_user, self._api01("GINLONG-CALLBACK-API02-CANCELLED"))
+        order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
+        order.action_cancel()
+        original_status = order.status
+        with patch("odoo.addons.ginlong_apis.models.ginlong_callbacks.requests.post") as send:
+            with self.assertRaises(UserError):
+                order.action_ginlong_api02()
+        self.assertFalse(send.called)
+        self.assertEqual(order.state, "cancel")
+        self.assertEqual(order.status, original_status)
+        self.assertFalse(order.message_ids.filtered(
+            lambda message: "收货确认状态已记录：" in (message.body or "")
+        ))
+
+    def test_api02_combines_receipt_confirmation_and_api08_combines_departure_callback(self):
+        """验证 API02 与 API08 都由各自单一业务操作完成状态变更及回传。"""
         inbound_result = services.api01(
             self.env, self.api_user, self._api01("GINLONG-CALLBACK-API02-MIXED")
         )
@@ -1763,7 +1848,8 @@ class TestGinlongAPI(TransactionCase):
             outbound_result = outbound.action_ginlong_api08()
 
         self.assertEqual(send.call_count, 2)
-        self.assertEqual(send.call_args_list[0].kwargs["json"]["receiptConfirmed"], "N")
+        self.assertEqual(send.call_args_list[0].kwargs["json"]["receiptConfirmed"], "Y")
+        self.assertEqual(inbound.status, "arrive")
         self.assertEqual(send.call_args_list[1].kwargs["json"], {
             "outboundOrderNo": outbound.reference,
             "action": "CREATE",
@@ -2129,6 +2215,27 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(parsed["state"], "succeeded")
         self.assertEqual(parsed["response_text"], raw)
         self.assertEqual(parsed["response_data"]["exceptionInfo"], None)
+        for size in (4000, 4001):
+            large_exception = "E" * size
+            raw = json.dumps({"returnStatus": "N", "exceptionInfo": large_exception})
+            parsed = response_parser.parse_callback_response(raw)
+            self.assertEqual(parsed["state"], "failed")
+            self.assertEqual(parsed["error"], large_exception)
+            self.assertEqual(parsed["response_data"]["exceptionInfo"], large_exception)
+            self.assertEqual(parsed["response_text"], raw)
+
+        # 五个回传 API 共用同一解析器；边界与超长响应都须保留原始正文，
+        # 供 API Event、API Log 和业务页面读取，不在分类阶段截断。
+        for api_code in ("API02", "API04", "API06", "API08", "API10"):
+            for size in (4000, 4001):
+                raw = json.dumps({"returnStatus": "N", "exceptionInfo": "R" * size})
+                with self.subTest(api=api_code, exception_length=size):
+                    outcome = ginlong_callbacks._callback_outcome(
+                        SimpleNamespace(status_code=200, text=raw), api_code,
+                    )
+                    self.assertEqual(outcome["state"], "failed")
+                    self.assertEqual(outcome["response_text"], raw)
+                    self.assertEqual(len(outcome["response_data"]["exceptionInfo"]), size)
 
     def test_callback_unknown_http_responses_use_two_button_confirmation(self):
         """通过真实本机 HTTP 验证未知结果仅由明确的重复回传按钮授权重试。"""
@@ -2166,7 +2273,7 @@ class TestGinlongAPI(TransactionCase):
                 retry = wizard.action_confirm()
                 self.assertEqual(retry["params"]["type"], "success")
                 self.assertEqual(len(receiver.records), 2)
-                self.assertEqual(receiver.records[-1]["body"]["receiptConfirmed"], "N")
+                self.assertEqual(receiver.records[-1]["body"]["receiptConfirmed"], "Y")
                 self.assertEqual(
                     self.env["ginlong.api.idempotency"].search_count([
                         ("api_code", "=", "API02"),
@@ -2231,8 +2338,8 @@ class TestGinlongAPI(TransactionCase):
         finally:
             receiver.close()
 
-    def test_callback_confirmation_uses_current_payload_after_business_change(self):
-        """确认窗口打开期间业务状态变化时，重新读取并发送当前 Payload 而非旧快照。"""
+    def test_api02_repeat_confirmation_only_resends_without_reconfirming_receipt(self):
+        """重复回传确认只追加 HTTP 尝试，不重复执行或记录收货确认业务操作。"""
         receiver = _LocalGinlongReceiver()
         result = services.api01(
             self.env, self.api_user,
@@ -2247,19 +2354,26 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(confirmation["res_model"], "ginlong.api.callback.confirmation")
             wizard = self.env["ginlong.api.callback.confirmation"].browse(confirmation["res_id"])
             self.assertEqual(len(receiver.records), 1)
-
-            order.action_mark_arrived()
+            self.assertEqual(order.status, "arrive")
+            receipt_messages = order.message_ids.filtered(
+                lambda message: "收货确认状态已记录：" in (message.body or "")
+            )
+            self.assertEqual(len(receipt_messages), 1)
             result = wizard.action_confirm()
             self.assertEqual(result["params"]["type"], "success")
             self.assertEqual(len(receiver.records), 2)
-            self.assertEqual(receiver.records[0]["body"]["receiptConfirmed"], "N")
+            self.assertEqual(receiver.records[0]["body"]["receiptConfirmed"], "Y")
             self.assertEqual(receiver.records[1]["body"]["receiptConfirmed"], "Y")
+            self.assertEqual(order.status, "arrive")
             logs = self.env["world.depot.api.log"].search([
                 ("request_path", "=", endpoint),
             ], order="id")
             self.assertEqual(len(logs), 2)
-            self.assertIn('"receiptConfirmed": "N"', logs[0].request_data)
+            self.assertIn('"receiptConfirmed": "Y"', logs[0].request_data)
             self.assertIn('"receiptConfirmed": "Y"', logs[1].request_data)
+            self.assertEqual(len(order.message_ids.filtered(
+                lambda message: "收货确认状态已记录：" in (message.body or "")
+            )), 1)
         finally:
             receiver.close()
 
@@ -2272,6 +2386,7 @@ class TestGinlongAPI(TransactionCase):
         order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
         endpoint = receiver.url + "/API/WMS_JSON/TPL_Receipt_Confirmation"
         self.env["ir.config_parameter"].sudo().set_param("ginlong_apis.api02_callback_url", endpoint)
+        order.action_mark_arrived()
         payload = ginlong_callbacks._build_payload("API02", order)
         historical_response = json.dumps({
             "returnStatus": "Y", "exceptionInfo": "OK",
@@ -2980,6 +3095,36 @@ class TestGinlongAPI(TransactionCase):
         ])
         for credential in ("USERCRED123", "PASSCRED456", "VERYSECRET", "ALSOSECRET"):
             self.assertNotIn(credential, serialized_log)
+
+    def test_callback_api_logs_preserve_exception_info_and_raw_response_beyond_limit(self):
+        """验证五个回传 API 的 API Log 保存完整异常字段及原始 HTTP 响应。"""
+        result = services.api01(self.env, self.api_user, self._api01("GINLONG-CALLBACK-LONG-RESPONSE"))
+        order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
+        exception_info = "Ginlong response diagnostic " + ("R" * 4100)
+        response_body = {"returnStatus": "N", "exceptionInfo": exception_info}
+        response_text = json.dumps(response_body, ensure_ascii=False, separators=(",", ":"))
+
+        for api_code, object_id in (
+            ("API02", "TPL_Receipt_Confirmation"),
+            ("API04", "TPL_Inbound_Completion"),
+            ("API06", "TPL_Picking_Completed"),
+            ("API08", "TPL_Shipment_Completed"),
+            ("API10", "TPL_Stocktaking_Completed"),
+        ):
+            endpoint = "http://mock.invalid/API/WMS_JSON/%s/%s" % (object_id, uuid.uuid4().hex)
+            ginlong_callbacks._write_api_log(
+                order, api_code, endpoint, {"test": True}, response_text, 200,
+                exception_info, outcome_state="failed", outcome_summary="returnStatus=N",
+            )
+            log = self.env["world.depot.api.log"].search(
+                [("request_path", "=", endpoint)], limit=1,
+            )
+            with self.subTest(api=api_code):
+                self.assertTrue(log)
+                self.assertEqual(log.response_data, response_text)
+                self.assertEqual(log.data, response_text)
+                self.assertEqual(log.exception_details, exception_info)
+                self.assertFalse(log.success)
 
     def test_idempotency_replays_canonical_request_once(self):
         """验证相同规范化请求只执行一次并复用成功结果。"""
@@ -4625,6 +4770,7 @@ class TestGinlongAPI(TransactionCase):
         order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
         endpoint = receiver.url + "/API02"
         self.env["ir.config_parameter"].sudo().set_param("ginlong_apis.api02_callback_url", endpoint)
+        order.action_mark_arrived()
         payload = ginlong_callbacks._build_payload("API02", order)
         context = ginlong_callbacks._callback_context(order, "API02")
         stable_key, fingerprint = idempotency.callback_event_identity("API02", payload, context)
@@ -4699,6 +4845,7 @@ class TestGinlongAPI(TransactionCase):
         order = self.env["world.depot.inbound.order"].browse(result["data"]["id"])
         endpoint = receiver.url + "/API02"
         self.env["ir.config_parameter"].sudo().set_param("ginlong_apis.api02_callback_url", endpoint)
+        order.action_mark_arrived()
         payload = ginlong_callbacks._build_payload("API02", order)
         stable_key, _fingerprint = idempotency.callback_event_identity(
             "API02", payload, ginlong_callbacks._callback_context(order, "API02"),
@@ -5356,7 +5503,7 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(body["returnStatus"], "N")
         self.assertTrue(body["exceptionInfo"].startswith("BUS01: "), body["exceptionInfo"])
         self.assertIn(expected_message, body["exceptionInfo"])
-        self.assertLessEqual(len(body["exceptionInfo"]), 40)
+        self.assertLessEqual(len(body["exceptionInfo"]), 4000)
         logs = self._committed_api_logs(marker)
         matching = [log for log in logs if log["code"] == "BUS01"]
         self.assertTrue(matching, marker)
@@ -5693,11 +5840,11 @@ class TestGinlongHttpAPI(HttpCase):
             response = self._post_with_rate_reset(path, request_payload)
             body = self._assert_sn_business_rejection(response, order_no, expected)
             if suffix == "SN-ROW-QUANTITY":
-                # 响应受 40 字符限制，检查产品码/托盘码尾部；完整编码必须保留在诊断日志。
+                # 新长度允许直接显示完整产品码和托盘码，便于定位错误行。
                 product_code = self.http_serial_product.ginlong_product_code
                 pallet_code = marker + "-SN-QTY-PALLET"
-                self.assertIn("P=…" + product_code[-11:], body["exceptionInfo"])
-                self.assertIn("T=…" + pallet_code[-8:], body["exceptionInfo"])
+                self.assertIn("P=" + product_code, body["exceptionInfo"])
+                self.assertIn("T=" + pallet_code, body["exceptionInfo"])
                 diagnostic = "productCode=%s, productSN=%s, palletCode=%s" % (
                     product_code, marker + "-SN-ROW-QTY", pallet_code,
                 )
@@ -5706,7 +5853,7 @@ class TestGinlongHttpAPI(HttpCase):
                     for log in self._committed_api_logs(order_no)
                 ), order_no)
             if suffix == "DUPLICATE":
-                self.assertTrue(body["exceptionInfo"].endswith("..."))
+                self.assertIn("DUP-" + "D" * 80, body["exceptionInfo"])
             self._assert_no_successful_sn_order(
                 "API01", order_no, "world.depot.inbound.order", order_no,
             )
@@ -5905,11 +6052,11 @@ class TestGinlongHttpAPI(HttpCase):
             )
             body = self._assert_sn_business_rejection(response, count_no, expected)
             if suffix == "SN-ROW-QUANTITY":
-                # API05 共用同一 SN 一致性校验器，故须显示精简定位并在日志保留完整值。
+                # API05 共用同一 SN 一致性校验器，并显示完整产品码/托盘码。
                 product_code = self.http_serial_product.ginlong_product_code
                 pallet_code = marker + "-COUNT-SN-QTY-PALLET"
-                self.assertIn("P=…" + product_code[-11:], body["exceptionInfo"])
-                self.assertIn("T=…" + pallet_code[-8:], body["exceptionInfo"])
+                self.assertIn("P=" + product_code, body["exceptionInfo"])
+                self.assertIn("T=" + pallet_code, body["exceptionInfo"])
                 diagnostic = "productCode=%s, productSN=%s, palletCode=%s" % (
                     product_code, marker + "-COUNT-SN-ROW-QTY", pallet_code,
                 )
@@ -5918,7 +6065,7 @@ class TestGinlongHttpAPI(HttpCase):
                     for log in self._committed_api_logs(count_no)
                 ), count_no)
             if suffix == "DUPLICATE":
-                self.assertTrue(body["exceptionInfo"].endswith("..."))
+                self.assertIn("COUNT-DUP-" + "D" * 78, body["exceptionInfo"])
             self._assert_no_successful_sn_order(
                 "API05", count_no, "world.depot.stocktake.order", count_no,
             )
@@ -5941,7 +6088,7 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertEqual(body["returnStatus"], "N")
         self.assertTrue(body["exceptionInfo"].startswith("REQ01: "))
         self.assertIn("snList[0].productSN", body["exceptionInfo"])
-        self.assertLessEqual(len(body["exceptionInfo"]), 40)
+        self.assertLessEqual(len(body["exceptionInfo"]), 4000)
         self._assert_no_successful_sn_order(
             "API05", incomplete_no, "world.depot.stocktake.order", incomplete_no,
         )
@@ -7276,6 +7423,64 @@ class TestGinlongHttpAPI(HttpCase):
         self.assertIn("private-system-detail", system_logs[0]["exception_details"])
         self.assertNotIn("Traceback", system_logs[0]["exception_details"] or "")
 
+    def test_http_exception_info_4000_limit_keeps_full_diagnostic_and_response_log(self):
+        """真实 HTTP 验证 4000 字符边界、超长裁剪和日志完整性。"""
+        marker = self.http_test_marker
+        boundary_product_code = marker + "-BOUNDARY-ERROR"
+        boundary_message = "边" * (4000 - len("BUS01: "))
+        boundary_payload = {
+            "owner": self.http_owner.ginlong_owner_code,
+            "productCode": boundary_product_code,
+            "productName": marker + " boundary exceptionInfo product",
+            "specificationModel": "HTTP-BOUNDARY-ERROR-MODEL",
+            "unit": self.env.ref("uom.product_uom_unit").name,
+            "productForm": "原材料",
+        }
+        with patch.object(services, "api07", side_effect=UserError(boundary_message)):
+            boundary_response = self._post("/api/ginlong/TPL_Product_Master", boundary_payload)
+
+        boundary_body = json.loads(boundary_response.text)
+        self.assertEqual(boundary_response.status_code, 200)
+        self.assertEqual(boundary_body["returnStatus"], "N")
+        self.assertEqual(len(boundary_body["exceptionInfo"]), 4000)
+        self.assertEqual(boundary_body["exceptionInfo"], "BUS01: " + boundary_message)
+        self.assertNotIn(boundary_product_code, boundary_response.text)
+
+        marker = self.http_test_marker
+        product_code = marker + "-LONG-ERROR"
+        full_message = "E" * 5000
+        payload = {
+            "owner": self.http_owner.ginlong_owner_code,
+            "productCode": product_code,
+            "productName": marker + " long exceptionInfo product",
+            "specificationModel": "HTTP-LONG-ERROR-MODEL",
+            "unit": self.env.ref("uom.product_uom_unit").name,
+            "productForm": "原材料",
+        }
+        with patch.object(services, "api07", side_effect=UserError(full_message)):
+            response = self._post("/api/ginlong/TPL_Product_Master", payload)
+
+        body = json.loads(response.text)
+        self.assertEqual(response.status_code, 200)
+        self.assertEqual(body["returnStatus"], "N")
+        self.assertEqual(len(body["exceptionInfo"]), 4000)
+        self.assertEqual(body["exceptionInfo"], ("BUS01: " + full_message)[:3997] + "...")
+        self.assertNotIn(full_message, response.text)
+        self.env.invalidate_all()
+        logs = self._committed_api_logs(marker)
+        error_logs = [log for log in logs if log["code"] == "BUS01"]
+        self.assertEqual(len(error_logs), 2)
+        boundary_log = next(log for log in error_logs if log["response_data"] == boundary_response.text)
+        overlong_log = next(log for log in error_logs if log["response_data"] == response.text)
+        self.assertIn(boundary_message, boundary_log["exception_details"])
+        self.assertIn(full_message, overlong_log["exception_details"])
+        self.assertEqual(boundary_log["response_data"], boundary_response.text)
+        self.assertEqual(overlong_log["response_data"], response.text)
+        self.assertFalse(self.env["product.product"].search([
+            ("ginlong_owner_code", "=", self.http_owner.ginlong_owner_code),
+            ("ginlong_product_code", "in", [boundary_product_code, product_code]),
+        ]))
+
     def test_ginlong_api_logger_exception_fallback_uses_protocol_response(self):
         """验证日志装饰器兜底不向 Ginlong 泄露内部异常文本或通用字段。"""
         fake_env = SimpleNamespace(
@@ -7671,16 +7876,15 @@ class TestGinlongHttpAPI(HttpCase):
             self.assertEqual(inbound.state, "confirm")
             self.assertEqual(inventory_snapshot(), baseline)
 
-            # API02 分别回传 planning=N 与收货确认 arrive=Y，均不得移动库存。
+            # API02 单一按钮先记录收货确认，再回传 Y；整个操作不移动库存。
             self.assertEqual(inbound.status, "planning", "收货确认操作前应处于规划状态")
             api02_first = inbound.action_ginlong_api02()
-            self.assertEqual(api02_first["params"]["type"], "success", "CC-TEST-144: API02 planning")
+            self.assertEqual(api02_first["params"]["type"], "success", "CC-TEST-144: API02 确认并回传")
             self.assertEqual(receiver.records[-1]["body"], {
                 "inboundOrderNo": inbound_no,
                 "action": "UPDATE",
-                "receiptConfirmed": "N",
+                "receiptConfirmed": "Y",
             })
-            inbound.action_mark_arrived()
             # Chatter 跟踪在 Odoo 游标 precommit 阶段生成，先 flush 再读取已保存的跟踪值。
             self.env.flush_all()
             inbound.invalidate_recordset(["message_ids"])
@@ -7694,9 +7898,8 @@ class TestGinlongHttpAPI(HttpCase):
             self.assertIn("planning", arrival_message.body)
             self.assertIn("arrive", arrival_message.body)
             self.assertEqual(arrival_message.author_id, self.env.user.partner_id)
-            api02_second = inbound.action_ginlong_api02()
-            self.assertEqual(api02_second["params"]["type"], "success")
-            self.assertEqual(receiver.records[-1]["body"]["receiptConfirmed"], "Y")
+            self.assertEqual(len(arrival_messages), 1, "一次收货确认仅记录一条业务操作日志")
+            self.assertEqual(len([record for record in receiver.records if record["path"].endswith("/TPL_Receipt_Confirmation")]), 1)
             self.assertEqual(inventory_snapshot(), baseline, "API02 状态操作及回传不能改变物理库存")
 
             # 按已确认的 WMS 操作创建收货 Picking；未过账时仍无库存变化。
@@ -7984,12 +8187,12 @@ class TestGinlongHttpAPI(HttpCase):
             self.assertEqual(inventory_snapshot(), after_outbound_done, "API10 盘点回传不改变库存")
 
             expected_posts = [
-                endpoint_paths["API02"], endpoint_paths["API02"],
+                endpoint_paths["API02"],
                 endpoint_paths["API04"], endpoint_paths["API06"],
                 endpoint_paths["API08"], endpoint_paths["API10"],
             ]
             self.assertEqual([item["path"] for item in receiver.records], expected_posts,
-                             "CC-TEST-157: 本地 Mock 必须仅收到预期的六次 POST")
+                             "CC-TEST-157: 单次 API02 确认应与回传合并为一次 POST")
             self.assertTrue(all(
                 item["headers"].get("Content-Type", "").startswith("application/json")
                 for item in receiver.records
@@ -8004,7 +8207,7 @@ class TestGinlongHttpAPI(HttpCase):
                 ("request_data", "ilike", marker),
                 ("request_data", "ilike", owner_code),
             ], order="id")
-            self.assertEqual(len(all_logs), 13, "应有 7 个入站 HTTP 请求和 6 次回传 HTTP 尝试")
+            self.assertEqual(len(all_logs), 12, "应有 7 个入站 HTTP 请求和 5 次回传 HTTP 尝试")
             self.assertEqual(set(all_logs.mapped("ginlong_api_code")), {
                 "API01", "API02", "API03", "API04", "API05",
                 "API06", "API07", "API08", "API09", "API10",
@@ -8016,16 +8219,16 @@ class TestGinlongHttpAPI(HttpCase):
                     "API06", "API07", "API08", "API09", "API10",
                 )
             }, {
-                "API01": 1, "API02": 2, "API03": 1, "API04": 1, "API05": 1,
+                "API01": 1, "API02": 1, "API03": 1, "API04": 1, "API05": 1,
                 "API06": 1, "API07": 1, "API08": 1, "API09": 3, "API10": 1,
             })
             callback_logs = all_logs.filtered(lambda log: log.ginlong_api_code in {
                 "API02", "API04", "API06", "API08", "API10",
             })
-            self.assertEqual(len(callback_logs), 6)
+            self.assertEqual(len(callback_logs), 5)
             self.assertTrue(all(log.success for log in callback_logs))
             idempotent_callback_logs = callback_logs
-            self.assertEqual(len(idempotent_callback_logs), 6)
+            self.assertEqual(len(idempotent_callback_logs), 5)
             self.assertTrue(all(log.ginlong_idempotency_id for log in idempotent_callback_logs))
             self.assertTrue(all(
                 log.ginlong_idempotency_id.state == "succeeded"

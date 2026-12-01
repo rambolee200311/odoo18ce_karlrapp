@@ -13,6 +13,7 @@ from threading import Lock
 EXPECTED_PATH = "/API/WMS_JSON/TPL_Receipt_Confirmation"
 OUTPUT_FILE = Path(__file__).with_name("received.jsonl")
 MAX_BODY_SIZE = 1024 * 1024
+MAX_EXCEPTION_INFO_LENGTH = 4000
 write_lock = Lock()
 _FIELDS = {"inboundOrderNo", "action", "receiptConfirmed"}
 
@@ -31,6 +32,18 @@ def validate_payload(payload):
     if payload.get("receiptConfirmed") not in {"Y", "N"}:
         errors.append("receiptConfirmed:must be Y or N")
     return errors
+
+
+def validate_response(response):
+    """按 Ginlong 更新后的字段长度检查本地 Mock 响应。"""
+    value = response.get("exceptionInfo") if isinstance(response, dict) else None
+    if value is None or value == "":
+        return []
+    if not isinstance(value, str):
+        return ["exceptionInfo:must be text or empty"]
+    if len(value) > MAX_EXCEPTION_INFO_LENGTH:
+        return ["exceptionInfo:exceeds 4000 characters"]
+    return []
 
 
 class API02MockHandler(BaseHTTPRequestHandler):
@@ -85,6 +98,13 @@ class API02MockHandler(BaseHTTPRequestHandler):
         response = (response_override if not validation_errors and
                     isinstance(response_override, dict)
                     else default_response)
+        response_errors = validate_response(response)
+        if response_errors:
+            response = {
+                "returnStatus": "N",
+                "exceptionInfo": "MOCK02: invalid response",
+                "operationTime": received_at.strftime("%Y-%m-%d %H:%M:%S"),
+            }
         record = {
             "receivedAt": received_at.isoformat(timespec="seconds"),
             "method": "POST",
@@ -93,6 +113,7 @@ class API02MockHandler(BaseHTTPRequestHandler):
             "payload": payload,
             "accepted": not validation_errors,
             "validationErrors": validation_errors,
+            "responseValidationErrors": response_errors,
             "mockResponse": response,
         }
         with write_lock:

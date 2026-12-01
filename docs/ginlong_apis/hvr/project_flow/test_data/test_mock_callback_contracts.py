@@ -199,6 +199,45 @@ class CallbackMockContractTests(unittest.TestCase):
         self.assertEqual(response["returnStatus"], "N")
         self.assertFalse(captured["accepted"])
 
+    def test_mock_responses_enforce_the_4000_character_exception_info_limit(self):
+        """通过真实 HTTP 确认 Strict Mock 接受 4000 字符并拒绝超长回包。"""
+        samples = [
+            (API02, API02.EXPECTED_PATH, {
+                "inboundOrderNo": "MOCK-LIMIT-IN", "action": "UPDATE", "receiptConfirmed": "Y",
+            }),
+            (API04, API04.EXPECTED_PATH, {
+                "owner": "MOCK-OWNER", "action": "CREATE", "inboundOrderNo": "MOCK-LIMIT-IN",
+                "snList": [detail_row()],
+            }),
+            (OUTBOUND, "/API/WMS_JSON/TPL_Shipment_Completed", {
+                "outboundOrderNo": "MOCK-LIMIT-OUT", "action": "CREATE", "shipmentConfirmed": "Y",
+            }),
+        ]
+        for module, path, payload in samples:
+            with self.subTest(path=path, boundary=4000):
+                response_override = {"returnStatus": "N", "exceptionInfo": "E" * 4000}
+                status, response, captured = self._post(
+                    module, path, payload, response_override=response_override,
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(response, response_override)
+                self.assertEqual(len(response["exceptionInfo"]), 4000)
+                self.assertEqual(captured["responseValidationErrors"], [])
+
+            with self.subTest(path=path, boundary=4001):
+                response_override = {"returnStatus": "N", "exceptionInfo": "E" * 4001}
+                status, response, captured = self._post(
+                    module, path, payload, response_override=response_override,
+                )
+                self.assertEqual(status, 200)
+                self.assertEqual(response["returnStatus"], "N")
+                self.assertEqual(response["exceptionInfo"], "MOCK%02d: invalid response" % (
+                    2 if module is API02 else 4 if module is API04 else 1,
+                ))
+                self.assertEqual(captured["responseValidationErrors"], [
+                    "exceptionInfo:exceeds 4000 characters",
+                ])
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

@@ -14,6 +14,7 @@ from threading import Lock
 EXPECTED_PATH = "/API/WMS_JSON/TPL_Inbound_Completion"
 OUTPUT_FILE = Path(__file__).with_name("received.jsonl")
 MAX_BODY_SIZE = 2 * 1024 * 1024
+MAX_EXCEPTION_INFO_LENGTH = 4000
 write_lock = Lock()
 _TOP_LEVEL_FIELDS = {"owner", "action", "inboundOrderNo", "snList"}
 _ROW_FIELDS = {"productSN", "quantity", "palletCode", "productCode", "operator", "operationTime"}
@@ -56,6 +57,18 @@ def validate_payload(payload):
                 except ValueError:
                     errors.append("%s.operationTime:invalid date" % prefix)
     return errors
+
+
+def validate_response(response):
+    """按 Ginlong 更新后的字段长度检查本地 Mock 响应。"""
+    value = response.get("exceptionInfo") if isinstance(response, dict) else None
+    if value is None or value == "":
+        return []
+    if not isinstance(value, str):
+        return ["exceptionInfo:must be text or empty"]
+    if len(value) > MAX_EXCEPTION_INFO_LENGTH:
+        return ["exceptionInfo:exceeds 4000 characters"]
+    return []
 
 
 class API04MockHandler(BaseHTTPRequestHandler):
@@ -112,6 +125,13 @@ class API04MockHandler(BaseHTTPRequestHandler):
             response_override = getattr(self.server, "response_override", None)
             response = (response_override if not validation_errors and not fail and
                         isinstance(response_override, dict) else default_response)
+            response_errors = validate_response(response)
+            if response_errors:
+                response = {
+                    "returnStatus": "N",
+                    "exceptionInfo": "MOCK04: invalid response",
+                    "operationTime": received_at.strftime("%Y-%m-%d %H:%M:%S"),
+                }
             record = {
                 "receivedAt": received_at.isoformat(timespec="seconds"),
                 "method": "POST",
@@ -120,6 +140,7 @@ class API04MockHandler(BaseHTTPRequestHandler):
                 "payload": payload,
                 "accepted": not validation_errors,
                 "validationErrors": validation_errors,
+                "responseValidationErrors": response_errors,
                 "httpStatus": 200 if validation_errors else (503 if fail else 200),
                 "mockResponse": response,
             }
