@@ -41,7 +41,7 @@ Ginlong <─HTTP── ginlong_apis <─读取── worlddepot / Odoo stock
 | `data/field_rules.json` | V3.2 字段必填、类型、长度及嵌套结构配置。 |
 | `views/`、`security/` | Ginlong 设置、业务入口、日志/幂等菜单、访问规则及 ACL。 |
 | `tests/test_ginlong_api.py` | Odoo 模块自动化测试入口。 |
-| `requirements.txt` | 模块直接使用的 Python 依赖。 |
+| `extra_requirements.txt` | Ginlong 部署需要额外安装的 Python 包及版本约束。 |
 
 ## 3. 接口与路由
 
@@ -64,6 +64,7 @@ Ginlong <─HTTP── ginlong_apis <─读取── worlddepot / Odoo stock
 
 - Ginlong 调用 Odoo 入站路由时，使用 `Authorization: <access_token>`。当前 WorldDepot 校验器也接受 `Authorization: Bearer <access_token>`；对接方按其已确认配置统一使用一种格式。
 - Token 通过 `POST /world_depot/api/auth/token` 获取，请求体包含 `api_key`、`api_secret`。另有兼容路由 `/world_depot/api/auth/getToken`。Token 默认有效期 3600 秒；以 Token 响应中的有效期为准。
+- Token 本身由 WorldDepot 使用 Python 标准库 `secrets` 生成；不需要额外安装 JWT/token 包。`passlib`/`bcrypt` 用于校验 API User Secret，不是 Token 编码依赖。
 - Token 绑定 WorldDepot API User。API User 必须有效且具有当前接口的访问资格；其 Project 范围继续由 WorldDepot 管理。
 - API User 的 `api_secret` 使用 WorldDepot 的 passlib/bcrypt 校验。不要记录或提交真实 Key、Secret、Token；日志页面也不得显示凭据。
 - Odoo 用户触发回传时不使用 Ginlong 入站 Token，而是使用管理员在 Ginlong API Settings 中配置的完整 Endpoint。
@@ -76,9 +77,9 @@ API01/03/05/07 的成功及失败响应按 Ginlong 三字段格式返回：`retu
 
 ## 4. 核心业务边界
 
-### 4.1 一步入库、一步出库
+### 4.1 Ginlong 项目业务约束：一步入库、一步出库
 
-- 一张入库订单只执行一张 Incoming Picking；一张出库订单只执行一张 Outgoing Picking。
+- 这是本 Ginlong 项目的强制业务流程，不代表所有 Odoo/WMS 项目都使用同一流程：一张入库订单只执行一张 Incoming Picking；一张出库订单只执行一张 Outgoing Picking。
 - 只有 Picking 的实际完成/验证动作改变库存。API02、API06、API08 等回传或订单确认按钮不得创建第二张 Picking、额外库存移动或重复扣减。
 - API02 的“收货确认并回传锦浪”按钮先将非取消入库订单业务状态设为 `arrive` 并记录业务日志，再发送 `receiptConfirmed=Y`。回传失败不撤销收货确认；重试只重新发送。它不创建 Picking，也不改变库存。
 - API08 在唯一关联的 Outgoing Picking 为 Done 后确认订单离仓并发送 `shipmentConfirmed=Y`。此操作仅变更订单业务状态并回传，不再次扣减库存。
@@ -102,8 +103,8 @@ API01/03/05/07 的成功及失败响应按 Ginlong 三字段格式返回：`retu
 
 ### 4.4 API04/06/10 的数据源
 
-- **API04**：自动找到当前入库订单关联的 Done/Incoming Picking；每张 Picking 是独立事件。Payload 从实际 Move Line 读取产品、数量、Package 和 Lot/SN；操作时间来自 `date_done`，实际收货确认人来自 Picking 的实际确认人字段。
-- **API06**：从当前出库订单关联的唯一 Done/Outgoing Picking 及其 Move Line 读取实绩。操作人使用 Picking 负责人登录名，操作时间使用 Picking 的 `date_done`。托盘数按实际 package 去重；重量按产品 `ginlong_weight` 和实际数量计算，已保存的手工覆盖按当前表单规则生效。API06 只发送回传，不改变库存。
+- **API04**：自动找到当前入库订单关联的 Done/Incoming Picking；每张 Picking 是独立事件。Payload 从实际 Move Line 读取产品、数量、Package 和 Lot/SN；操作时间来自 `stock.picking.date_done`，操作人来自 `stock.picking.ginlong_actual_inbound_operator_id.login`。
+- **API06**：从当前出库订单关联的 Done/Outgoing Picking 及其 Move Line 读取实绩。操作人来自 `stock.picking.user_id.login`（Picking 负责人），操作时间使用 `stock.picking.date_done`。托盘数按实际 package 去重；重量按产品 `ginlong_weight` 和实际数量计算，已保存的手工覆盖按当前表单规则生效。API06 只发送回传，不改变库存。
 - **API10**：从已保存并选择的 `world.depot` 实盘结果生成 Payload；不使用计划数据或 `stock.quant` 推算盘点结果，不创建库存移动。
 - 非 SN 管理产品在 API04/06/10 等需要 `productSN` 的实际结果行中，按已批准规则使用 `productCode`；实际数量使用对应业务实绩数量，不创建虚假 Lot/SN。
 
@@ -129,21 +130,24 @@ API01/03/05/07 的成功及失败响应按 Ginlong 三字段格式返回：`retu
 - API 日志和幂等记录界面仅显示 Ginlong API01–API10；审计记录只读，不能从 UI/RPC 修改、删除或重置。日志可按 API、业务键、状态/错误码、时间查询并定位业务单据。
 - 页面和日志不得展示 Token、API Secret 或其他认证凭据。只给需要处理订单/配置的角色相应权限；Settings 管理能力限管理员。
 
-## 7. Python 依赖与安装/升级
+## 7. Python 依赖与快速安装
 
-模块的依赖文件为 `mymodules/ginlong_apis/requirements.txt`，包含 `requests`、`passlib` 和 `bcrypt`。在与运行 Odoo 相同的 Python 环境安装：
+Ginlong 模块的额外依赖集中在 `mymodules/ginlong_apis/extra_requirements.txt`：
+
+- `requests`：发送 API02/04/06/08/10 回传请求。Python `<3.11` 固定 `2.25.1`；Python `>=3.11` 固定 `2.31.0`，版本分界与仓库根目录 Odoo requirements 一致。
+- `passlib==1.7.4`、`bcrypt==4.0.1`：WorldDepot API User Secret 的 bcrypt 校验依赖。版本与 `mymodules/worlddepot/requirements.txt` 对齐；不要单独升级其中一个包。
+
+在与 Odoo 服务相同的 Python 环境安装：
 
 ```bash
-python -m pip install -r mymodules/ginlong_apis/requirements.txt
+python -m pip install -r mymodules/ginlong_apis/extra_requirements.txt
 ```
 
-确认 `mymodules` 位于 Odoo `addons_path`，并先安装模块依赖 `worlddepot`。升级模块前备份目标数据库；在部署使用的虚拟环境与配置文件下运行：
+当前开发虚拟环境为 Python 3.11.9，已验证 `requests==2.31.0`、`passlib==1.7.4`、`bcrypt==4.0.1` 可导入，且 passlib/bcrypt 哈希校验成功。生产仍须使用 Odoo 实际运行的解释器安装；不要用系统 Python 替代 Odoo 虚拟环境。
 
-```bash
-<odoo-python> odoo-bin -c <odoo.conf> -d <database> -u ginlong_apis --stop-after-init
-```
+确认 `mymodules` 位于 Odoo `addons_path`，并先安装/升级模块依赖 `worlddepot`。模块安装、升级、服务重启和回滚步骤见[独立部署手册](DEPLOYMENT.md)。
 
-随后按部署方式重启 Odoo 服务并检查日志。修改 Python 代码需重新加载 Odoo 进程；新增/修改字段、视图、ACL、静态数据或 manifest 加载项时需模块升级。不要在正式环境运行自动化测试或开发数据脚本。
+Python 代码变更需重新加载 Odoo 进程；新增/修改字段、视图、ACL、静态数据或 manifest 加载项时需模块升级。不要在正式环境运行自动化测试或开发数据脚本。
 
 ## 8. 自动化测试
 
@@ -174,5 +178,6 @@ python -m pip install -r mymodules/ginlong_apis/requirements.txt
 - 对外接口文档索引：[API Reference README](../../docs/ginlong_apis/api_reference/README.md)
 - 业务用户手册索引：[User Manual README](../../docs/ginlong_apis/user_manual/README.md)
 - 项目认知：[PROJECT_COGNITION.md](../../docs/context/cognition/PROJECT_COGNITION.md)
+- 生产发布、备份、升级及回滚：[DEPLOYMENT.md](DEPLOYMENT.md)
 
 SRS/TDD 内保留早期版本历史。使用文档时以当前版本明确列出的现行设计和已批准变更为准；如代码、协议、文档之间发现差异，先记录具体接口和证据，再确认处理范围，不要自行恢复旧方案。
