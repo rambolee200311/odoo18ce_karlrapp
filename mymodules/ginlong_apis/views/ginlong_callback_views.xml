@@ -75,7 +75,7 @@
                             <field name="ginlong_total_weight" readonly="1"/>
                             <div class="text-muted">托盘默认按实际备货行的 package_id 去重；重量按产品档案重量乘实际数量，毛重默认等于净重。可启用手工值覆盖。</div>
                             <div class="text-muted">自动读取当前出库订单通过 outbound_order_id 关联的 Done/outgoing Picking；一步出库无需手工选择作业单。</div>
-                            <div class="text-muted">Action：CREATE；实际操作人员和逐行操作时间在关联作业单的 Ginlong 回传数据页维护。</div>
+                            <div class="text-muted">Action：CREATE；操作人员自动取关联 Picking 的负责人，操作时间自动取已完成 Picking 的 Effective Date，无需逐行补录。</div>
                         </group>
                         <group string="API08 发货完成">
                             <button name="action_ginlong_api08" type="object" string="确认离仓并回传锦浪：发货完成" class="oe_highlight"/>
@@ -96,7 +96,7 @@
         </field>
     </record>
 
-    <!-- 操作人员和时间只在实际 Picking 的 Ginlong Notebook 补充，产品/SN/数量/托盘仍取 move line。 -->
+    <!-- API06 从 Picking 读取负责人和 Effective Date，不要求用户逐行补录。 -->
     <record id="view_stock_picking_form_ginlong_callbacks" model="ir.ui.view">
         <field name="name">stock.picking.form.ginlong.callbacks</field>
         <field name="model">stock.picking</field>
@@ -108,7 +108,7 @@
                     <field name="inbound_order_id" invisible="1"/>
                     <field name="outbound_order_id" invisible="1"/>
                     <div class="text-muted">
-                        以下 move line 操作人/时间字段仅用于 API06 既有流程。API04 使用 Picking 实际确认人和 date_done，不要求逐 SN 补录。
+                        API06 操作人取 Picking 负责人；操作时间取 Picking 的 Effective Date。API04 使用 Picking 实际确认人和 date_done。
                     </div>
                     <field name="move_line_ids" create="false" delete="false">
                         <list editable="bottom" create="false" delete="false">
@@ -117,8 +117,6 @@
                             <field name="quantity" readonly="1"/>
                             <field name="package_id" readonly="1"/>
                             <field name="result_package_id" readonly="1"/>
-                            <field name="ginlong_operator_code"/>
-                            <field name="ginlong_operation_time"/>
                         </list>
                     </field>
                 </page>

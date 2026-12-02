@@ -167,7 +167,9 @@ def _api06_pickings(order):
 
 
 def _api06_payload(order):
-    """从当前订单已完成 outgoing Picking 的作业行及汇总值生成 API06 报文。
+    """从当前订单已完成 outgoing Picking 的实绩和汇总值生成 API06 报文。
+
+    操作人员取 Picking 负责人登录名，操作时间取其 Effective Date，避免用户逐行重复录入。
 
     参数：
         order: 已保存的 WorldDepot 出库单。
@@ -188,6 +190,10 @@ def _api06_payload(order):
     for line in lines:
         label = _("API06 move line %s") % line.id
         product_code = line.product_id.ginlong_product_code
+        # 负责人是 Picking 已有的审核/责任人来源，不要求在每条作业行重复录入。
+        operator = line.picking_id.user_id
+        if not operator or not operator.login:
+            raise UserError(_("API06 作业单 %s 缺少负责人登录名。") % line.picking_id.display_name)
         # 非 SN 产品无论作业行是否带历史 Lot，都以产品编码表达实际数量。
         product_sn = product_code if line.product_id.tracking == "none" else line.lot_id.name
         values = {
@@ -195,8 +201,10 @@ def _api06_payload(order):
             "quantity": line.quantity,
             "palletCode": line.package_id.name if line.package_id else False,
             "productCode": product_code,
-            "operator": line.ginlong_operator_code,
-            "operationTime": _operation_time(line.ginlong_operation_time, label),
+            "operator": operator.login,
+            # Picking Done 后使用不可手工改写的 Effective Date，
+            # 避免要求用户在已确认订单上补录逐行时间。
+            "operationTime": _operation_time(line.picking_id.date_done, label),
         }
         sn_list.append(values)
 

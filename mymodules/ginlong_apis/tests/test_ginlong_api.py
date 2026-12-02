@@ -1926,8 +1926,6 @@ class TestGinlongAPI(TransactionCase):
         line.write({
             "package_id": source_package.id,
             "result_package_id": result_package.id,
-            "ginlong_operator_code": "picker-1",
-            "ginlong_operation_time": fields.Datetime.now(),
         })
         self.assertEqual(order.ginlong_pallet_qty_auto, 1)
         self.assertEqual(order.ginlong_pallet_qty, 1)
@@ -1962,6 +1960,7 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(payload["palletQty"], "3")
         self.assertEqual(payload["totalWeight"], "8.75")
         self.assertEqual(payload["snList"][0]["palletCode"], source_package.name)
+        self.assertEqual(payload["snList"][0]["operator"], picking.user_id.login)
 
     def test_api01_and_api03_update_existing_orders(self):
         """验证 API01 和 API03 按契约更新既有订单。"""
@@ -2269,8 +2268,9 @@ class TestGinlongAPI(TransactionCase):
         line = picking.move_line_ids
         line.write({
             "package_id": line.result_package_id.id,
-            "ginlong_operator_code": "picker-08",
-            "ginlong_operation_time": fields.Datetime.now(),
+            # API06 从 Picking 负责人和 Effective Date 取值，不依赖逐行回传字段。
+            "ginlong_operator_code": False,
+            "ginlong_operation_time": False,
         })
         self.assertFalse(order.ginlong_shipment_detail_ids)
         original_lifecycle_state = order.state
@@ -2288,6 +2288,10 @@ class TestGinlongAPI(TransactionCase):
 
         self.assertEqual(send.call_count, 2)
         self.assertEqual(send.call_args_list[0].kwargs["json"]["action"], "CREATE")
+        self.assertEqual(
+            send.call_args_list[0].kwargs["json"]["snList"][0]["operationTime"],
+            fields.Datetime.to_string(picking.date_done),
+        )
         self.assertEqual(send.call_args_list[0].kwargs["json"]["palletQty"], "1")
         self.assertEqual(send.call_args_list[0].kwargs["json"]["totalWeight"], "2.5")
         self.assertEqual(send.call_args_list[1].kwargs["json"], {
@@ -2322,8 +2326,8 @@ class TestGinlongAPI(TransactionCase):
             package = line.result_package_id
             line.write({
                 "package_id": package.id,
-                "ginlong_operator_code": "picker.auto.01",
-                "ginlong_operation_time": fields.Datetime.now(),
+                "ginlong_operator_code": False,
+                "ginlong_operation_time": False,
             })
 
             # 混合实际 Picking 同时包含有 lot 的 SN 产品和无 lot 的非 SN 原材料。
@@ -2353,8 +2357,8 @@ class TestGinlongAPI(TransactionCase):
                 "location_dest_id": picking.location_dest_id.id,
                 "quantity": 3,
                 "package_id": package.id,
-                "ginlong_operator_code": "picker.auto.01",
-                "ginlong_operation_time": fields.Datetime.now(),
+                "ginlong_operator_code": False,
+                "ginlong_operation_time": False,
             })
             picking.action_confirm()
             picking.move_ids.picked = True
@@ -2368,11 +2372,22 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(payload["palletQty"], "1")
             self.assertEqual(payload["totalWeight"], "4")
             self.assertEqual(len(payload["snList"]), 2)
-            self.assertEqual(payload["snList"][0]["operator"], "picker.auto.01")
+            self.assertEqual(payload["snList"][0]["operator"], picking.user_id.login)
+            self.assertEqual(payload["snList"][1]["operator"], picking.user_id.login)
+            self.assertEqual(
+                payload["snList"][0]["operationTime"],
+                fields.Datetime.to_string(picking.date_done),
+            )
+            self.assertEqual(
+                payload["snList"][1]["operationTime"],
+                fields.Datetime.to_string(picking.date_done),
+            )
             self.assertEqual(payload["snList"][0]["palletCode"], line.package_id.name)
             self.assertEqual(payload["snList"][1]["productCode"], raw_product.ginlong_product_code)
             self.assertEqual(payload["snList"][1]["productSN"], raw_product.ginlong_product_code)
             self.assertEqual(payload["snList"][1]["quantity"], 3)
+            self.assertFalse(line.ginlong_operator_code)
+            self.assertFalse(raw_line.ginlong_operator_code)
             action = order.action_ginlong_api06()
             self.assertEqual(action["params"]["type"], "success")
             self.assertEqual(len(receiver.records), 1)
@@ -4646,7 +4661,6 @@ class TestGinlongAPI(TransactionCase):
                 with self.subTest(required_boolean=invalid_required_boolean), self.assertRaises(
                         required_validator.RequiredFieldError):
                     required_validator.validate_required("API_TEST", invalid_required_boolean)
-
             for payload in (
                 {"details": [{}]},
                 {"amount": None, "occurredAt": None, "enabled": None, "details": [{
@@ -4953,8 +4967,8 @@ class TestGinlongAPI(TransactionCase):
         outbound_line = outbound_picking.move_line_ids
         outbound_line.write({
             "package_id": outbound_line.result_package_id.id,
-            "ginlong_operator_code": "http.picking.operator",
-            "ginlong_operation_time": fields.Datetime.now(),
+            "ginlong_operator_code": False,
+            "ginlong_operation_time": False,
         })
         outbound_product.product_tmpl_id.ginlong_weight = 2.5
         self.env["ginlong.outbound.shipment.detail"].create({
@@ -5039,7 +5053,10 @@ class TestGinlongAPI(TransactionCase):
             self.assertEqual(received["API04"][0]["body"]["action"], "CREATE")
             self.assertEqual(received["API04"][0]["body"]["snList"][0]["productCode"], inbound_product.ginlong_product_code)
             self.assertEqual(received["API06"][0]["body"]["action"], "CREATE")
-            self.assertEqual(received["API06"][0]["body"]["snList"][0]["operator"], "http.picking.operator")
+            self.assertEqual(
+                received["API06"][0]["body"]["snList"][0]["operator"],
+                outbound_picking.user_id.login,
+            )
             self.assertEqual(received["API06"][1]["body"], received["API06"][0]["body"])
             self.assertEqual(received["API08"][0]["body"], {
                 "outboundOrderNo": outbound.reference, "action": "CREATE", "shipmentConfirmed": "Y",
@@ -8440,8 +8457,8 @@ class TestGinlongHttpAPI(HttpCase):
                             "模拟仓库实际扫描时必须选择该托盘上的已入库 SN")
             outbound_lines.write({
                 "lot_id": selected_quant.lot_id.id,
-                "ginlong_operator_code": "cc012-warehouse-operator",
-                "ginlong_operation_time": fields.Datetime.now(),
+                "ginlong_operator_code": False,
+                "ginlong_operation_time": False,
             })
             outgoing.ginlong_callback_selected = True
             before_outbound_done = inventory_snapshot()
@@ -8469,6 +8486,10 @@ class TestGinlongHttpAPI(HttpCase):
             self.assertEqual(api06_http["body"]["totalWeight"], "1.25")
             self.assertEqual(len(api06_http["body"]["snList"]), 1)
             self.assertEqual(api06_http["body"]["snList"][0]["productSN"], selected_quant.lot_id.name)
+            self.assertEqual(
+                api06_http["body"]["snList"][0]["operator"],
+                outgoing.user_id.login,
+            )
             self.assertEqual(inventory_snapshot(), after_outbound_done, "API06 回传不应重复扣减物理库存")
 
             # API08 只依赖实际 Done/outgoing Picking，确认订单状态并回传；不再次扣库存。
