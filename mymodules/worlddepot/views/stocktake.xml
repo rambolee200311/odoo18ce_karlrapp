@@ -63,6 +63,4 @@
         <field name="res_model">world.depot.stocktake.order</field>
         <field name="view_mode">list,form</field>
     </record>
-    <menuitem id="world_depot_stocktake_menu" name="Stocktake" parent="world_depot_logi_menu" sequence="350"/>
-    <menuitem id="world_depot_stocktake_order_menu" name="Customer Orders" parent="world_depot_stocktake_menu" action="action_world_depot_stocktake_order" sequence="10"/>
 </odoo>
