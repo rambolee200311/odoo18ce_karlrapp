@@ -331,6 +331,8 @@ API01 Log 13178 Add 成功，来源 API User 110；其实际发起方因凭据�
 | v0.1 | 2026-12-01 | 首版；状态 In Progress。 |
 | v0.1 更新 | 2026-12-01 | 修正共享 API User 来源分类；刷新至 Log 13183；补入 exceptionInfo 4000 规则、API02 简化、API01 托盘/SN 订单持久化与混合托盘 Mock；记录 API04 quantity 时间线及 IN26120100012 代理超时、Fingerprint、确认重发和 Picking 对账。保留所有原历史日志、请求/响应及提交记录，不改代码或业务数据。 |
 | v0.1 更新 | 2026-12-01 | 追加五个回传 API 可配置读取超时的本地实现、模块版本、全量自动化回归与 8099 启动证据，并记录 API03 customer 缺省使用 API User 项目 owner 的映射；本节不增加真实 Ginlong 调用统计。 |
+| v0.1 更新 | 2026-12-01 | 追加 Outbound Order FIFO/指定托盘/SN 的原子预检与库存预留实现、7 项定向 Odoo 自动化结果及 8099 普通用户 UI/ORM 验证；按非真实联调分类，不改变真实 Ginlong 调用统计。 |
+| v0.1 更新 | 2026-12-01 | 追加以 API Log 13178 实际入库库存为来源的 API03→UI Picking→API06/API08 本机 Mock 出库链、完整 Payload/响应、库存及 API09 核对；标明本地 WMS 标识查询通过、原始 Ginlong owner/warehouse 编码仍不匹配；不改变真实 Ginlong 调用统计。 |
 
 ## 12. 2026-12-01 本地实现更新（非真实联调）
 
@@ -342,3 +344,289 @@ API01 Log 13178 Add 成功，来源 API User 110；其实际发起方因凭据�
 - Odoo 的测试 HTTP 拦截器将合法 Requests 双超时元组当成标量比较；测试层已增加仅放行 loopback Mock 的兼容处理。另将 API01 Receipt 集成测试中 SN/托盘夹具改为唯一值，避免本地历史 lot/package 污染。
 - API03 `customer` 省略时改为使用 API User 关联 Project 的 `owner` 作为 `unload_company` 及 Ginlong 客户名称；API03 显式提供 customer 的既有收货方解析行为不变。该项已有 ORM 和真实 HTTP 回归断言，但不构成锦浪远端联调。
 - 本地 Odoo 8099 已以当前工作区代码启动，`/web/login` 返回 HTTP 200。没有使用真实 Ginlong Endpoint、没有发送新的远端请求。
+
+## 13. 2026-12-01 出库 Picking 库存分配（本地 WMS 验证，非真实联调）
+
+本节是本地 `worlddepot` 出库库存分配改动及其自动化/UI 验证记录；不属于 Ginlong API 请求，不计入任何真实联调次数，也不改变 §9–§10 的远端接口结论。
+
+- **实现范围：** Outbound Order 的 Create Picking 在创建记录前先对全部明细做库存预检。未指定托盘/SN 时按 `stock.quant.in_date, id` FIFO；指定托盘、SN 或两者时按指定库存精确筛选。预检扣除既有 `reserved_quantity`，并共享扣减本次订单各行的可用量。全行通过后，在 Savepoint 内创建一张 Outgoing Picking，逐 Quant 使用 Odoo ORM 库存预留；并发下实际预留不足会回滚整张 Picking。Create Picking 不扣物理库存，Validate 才过账。
+- **定向自动化：** 数据库 `odooce_karlrapp`，命令见 [`outbound_picking_allocation.md`](outbound_picking_allocation.md)。2026-12-01 执行 `TestOutboundPickingAllocation` 共 7 项，7 项通过、0 failure、0 error；日志 `/private/tmp/worlddepot_outbound_allocation_test_final.log`。覆盖 FIFO、托盘/SN 精确选择、整托混装、拆托取 SN、SN/非 SN 混合、现有预留、同单重复分配、全行失败无部分记录、Validate 前后库存量及两个按钮入口。
+- **普通用户 UI 验证：** 在 8099 使用专用 HVR 普通业务账号，通过 Outbound Orders 界面确认订单并点击 Create Picking。订单 `OO202612012069`（`UI-OUT-ALLOC-20261201-UIALLOC-02`）生成唯一 Picking `KRWH/KROUT/01043`，状态 Ready/assigned。ORM 核验 move line 为数量 1、Lot/SN `UI-OUT-ALLOC-SN-01-20261201-UIALLOC-02`、Package `UI-OUT-ALLOC-PALLET-20261201-UIALLOC-02`、源货位 `KRWH/KRStock`；同托盘另一 SN 留存。产品现存数量仍为 2、预留数量为 1，未执行 Validate。UI 截图及详细记录见前述技术说明。
+- **运行环境：** 本地库中 `worlddepot` 安装版本 `18.0.0.8.3`，`ginlong_apis` 安装版本 `18.0.2.0.65`。测试后 8099 已重启并加载当前代码；应用日志 `/private/tmp/odoo_8099_outbound.log`。
+- **初次界面诊断：** 重启 8099 前使用第一张临时单 `OO202612012068` 执行 Create Picking 后，发现 move line 未关联 Lot/SN；该结果未判通过。重启服务后使用新的隔离单完整复验，得到上列正确结果。初次单和 Picking `KRWH/KROUT/01042` 保留在本地开发库，未 Validate，未删除或回写库存；它不替代重启后证据。
+- **接口分类：** 本节所有业务操作、测试和截图均在本地 Odoo 开发库完成，没有访问 Ginlong 测试/正式 Endpoint，也没有创建 Ginlong API Event/API Log。因此该结果是 WMS 库存分配的本地验证，不计入 API01–API10 真实远端联调状态。
+
+## 14. 2026-12-01 实际入库库存驱动的 API03→API06→API08 Mock 出库链
+
+**分类：内部测试 + 本机 Mock，不计入真实 Ginlong 联调次数。** API03 和 API09 通过内部 API User 调用本地 Odoo HTTP 入口；API06、API08 由 Odoo 业务按钮实际发送到 `127.0.0.1:18106` Mock。全程未访问 Ginlong 测试/正式地址。
+
+### 14.1 实际入库来源及期初库存
+
+- 来源 API Log：`world.depot.api.log,13178`，入库业务号 `IN26120100012`；对应 `world.depot.inbound.order` ID `3691`、单号 `IO202612013658`。
+- 已完成 Incoming Picking：ID `2496`，`KRWH/KRIN/01525`，state=`done`，完成时间 `2026-12-01 08:18:10`。共 36 条 move line：SN 产品 `027602150008` 34 件；非 SN 产品 `2307080002` 400 件、`2351010003` 50 件。
+- 期初库存依据 API09 本地 HTTP Log `14411`（早于本次出库）：`027602150008=34`、`2307080002=400`、`2351010003=50`。ORM 核对的库存货主为 `owner_id=742`，库位为 `KRWH/KRStock`。
+- 托盘来源：SN 产品来自 `CPTP2611130852` 至 `CPTP2611130858`；非 SN 产品分别在 `IN26120100012-0001`（400 件）和 `IN26120100012-0002`（50 件）。产品追踪方式为 A=`serial`、B/C=`none`。
+
+### 14.2 API03 创建出库订单
+
+内部 API User `hvr_api07_manual`（API User ID `110`）经真实 HTTP 入口发送，`world.depot.api.log` ID `14410`，幂等记录 ID `12142`。业务唯一键 `GLMOCK-13178-OUT-20261201-01`。本请求未包含 API03 协议外的托盘/SN 选择字段；库存指定和 FIFO 选择在后续现有 Odoo 出库订单 Form 中完成。
+
+请求：
+
+```json
+{
+  "owner": "GINLONG",
+  "action": "Add",
+  "outboundOrderNo": "GLMOCK-13178-OUT-20261201-01",
+  "warehouse": "9010",
+  "businessType": "STANDARD",
+  "remark": "Internal Mock outbound allocation from completed inbound log 13178",
+  "details": [
+    {
+      "productCode": "027602150008",
+      "productName": "Solis第6代混合储能三相50KW高压电池逆变器(21A)M0215EU+WLAN棒USB接口+CT接口+METER接口带外接METER组件+DRM功能+AFCI功能",
+      "specificationModel": "S6-EH3P50K-H(21A)-M0215EU+WLUS+CMMT+DRMI+AFCI+Y001",
+      "quantity": 6,
+      "unit": "台",
+      "net_wt_machine": 0,
+      "net_wt_total": 0,
+      "pack_qty": 6,
+      "pallet_qty": 1,
+      "pallet_len": 0,
+      "pallet_wid": 0,
+      "pallet_hgt": 0,
+      "unit_vol": 0,
+      "pack_unit": "台",
+      "pack_wt": 0,
+      "pallet_total_wt": 0,
+      "total_vol": 0,
+      "carton_wt_total": 0,
+      "gross_wt_total": 0
+    },
+    {
+      "productCode": "027602150008",
+      "productName": "Solis第6代混合储能三相50KW高压电池逆变器(21A)M0215EU+WLAN棒USB接口+CT接口+METER接口带外接METER组件+DRM功能+AFCI功能",
+      "specificationModel": "S6-EH3P50K-H(21A)-M0215EU+WLUS+CMMT+DRMI+AFCI+Y001",
+      "quantity": 1,
+      "unit": "台",
+      "net_wt_machine": 0,
+      "net_wt_total": 0,
+      "pack_qty": 1,
+      "pallet_qty": 1,
+      "pallet_len": 0,
+      "pallet_wid": 0,
+      "pallet_hgt": 0,
+      "unit_vol": 0,
+      "pack_unit": "台",
+      "pack_wt": 0,
+      "pallet_total_wt": 0,
+      "total_vol": 0,
+      "carton_wt_total": 0,
+      "gross_wt_total": 0
+    },
+    {
+      "productCode": "027602150008",
+      "productName": "Solis第6代混合储能三相50KW高压电池逆变器(21A)M0215EU+WLAN棒USB接口+CT接口+METER接口带外接METER组件+DRM功能+AFCI功能",
+      "specificationModel": "S6-EH3P50K-H(21A)-M0215EU+WLUS+CMMT+DRMI+AFCI+Y001",
+      "quantity": 1,
+      "unit": "台",
+      "net_wt_machine": 0,
+      "net_wt_total": 0,
+      "pack_qty": 1,
+      "pallet_qty": 1,
+      "pallet_len": 0,
+      "pallet_wid": 0,
+      "pallet_hgt": 0,
+      "unit_vol": 0,
+      "pack_unit": "台",
+      "pack_wt": 0,
+      "pallet_total_wt": 0,
+      "total_vol": 0,
+      "carton_wt_total": 0,
+      "gross_wt_total": 0
+    },
+    {
+      "productCode": "2307080002",
+      "productName": "东鸿三相导轨式多功能智能仪表(带3个CT)",
+      "specificationModel": "SDM630MCT(40mA)-3CT",
+      "quantity": 5,
+      "unit": "PCS",
+      "net_wt_machine": 0,
+      "net_wt_total": 0,
+      "pack_qty": 5,
+      "pallet_qty": 1,
+      "pallet_len": 0,
+      "pallet_wid": 0,
+      "pallet_hgt": 0,
+      "unit_vol": 0,
+      "pack_unit": "PCS",
+      "pack_wt": 0,
+      "pallet_total_wt": 0,
+      "total_vol": 0,
+      "carton_wt_total": 0,
+      "gross_wt_total": 0
+    },
+    {
+      "productCode": "2351010003",
+      "productName": "逆变器4芯接口转采集器USB接口转接头",
+      "specificationModel": "20210301001-A",
+      "quantity": 10,
+      "unit": "个",
+      "net_wt_machine": 0,
+      "net_wt_total": 0,
+      "pack_qty": 10,
+      "pallet_qty": 1,
+      "pallet_len": 0,
+      "pallet_wid": 0,
+      "pallet_hgt": 0,
+      "unit_vol": 0,
+      "pack_unit": "个",
+      "pack_wt": 0,
+      "pallet_total_wt": 0,
+      "total_vol": 0,
+      "carton_wt_total": 0,
+      "gross_wt_total": 0
+    }
+  ]
+}
+```
+
+响应（本地 Odoo HTTP 200）：
+
+```json
+{"returnStatus":"Y","exceptionInfo":"OK","operationTime":"2026-12-01 10:47:34"}
+```
+
+结果：创建 Outbound Order ID `2100`（`OO202612012077`），关联 WMS owner ID `742`、Ginlong owner 记录 ID `2892`，订单行 ID `2174–2178`，数量依次为 A=`6/1/1`、B=`5`、C=`10`，总出库需求 23 件。创建 API03 订单未改变库存。
+
+### 14.3 通过 Odoo UI 分配库存并完成唯一一张 Picking
+
+使用专用开发测试操作员 `hvr.ginlong.outbound.13178`（Odoo User ID `397`）。在 Outbound Order `OO202612012077` 的 Products 页保存选择，执行 Check Available、Confirm、Create Picking；随后在唯一的 Picking Form 执行 Validate。未用 ORM、Shell 或直接业务方法替代界面操作。
+
+| 出库行 | 产品/数量 | 选择及实际来源 | Done move line 结果 |
+|---|---|---|---|
+| 2174 | SN 产品 A ×6 | 指定整托 `CPTP2611130858` 及该托 6 个 SN | 6 条 SN move line；来源与结果 package 都为 `CPTP2611130858`，整托库存离开 |
+| 2175 | SN 产品 A ×1 | 指定托盘 `CPTP2611130853` 及 SN `105305D26A230177,MFA2610L010,1,027602150008,M0215` | 精确分配该 SN；来源托盘保留在作业记录，拆托后结果 package 为空 |
+| 2176 | SN 产品 A ×1 | 未指定托盘/SN | FIFO 分配 SN `105305D26A230197,MFA2610L010,1,027602150008,M0215`，来源托盘 `CPTP2611130857` |
+| 2177 | 非 SN 产品 B ×5 | 未指定托盘/SN | FIFO 从 `IN26120100012-0001` 分配 5 件 |
+| 2178 | 非 SN 产品 C ×10 | 指定托盘 `IN26120100012-0002`，未指定 SN | 从指定托盘精确分配 10 件 |
+
+Picking ID `2818`，单号 `KRWH/KROUT/01048`，operation type `KarlRapp-WH: Delivery Orders`，state=`done`，完成时间 `2026-12-01 10:57:53`（Odoo 服务器时间）。全单只有这一张 Outgoing Picking、10 条 move line。整托 `0858` 已全部出库；拆托行记录了来源托盘，剩余库存继续留在原托盘，符合本项目拆托业务，不判作托盘追溯断链。
+
+API06 使用的操作人/时间在 Picking 的 Ginlong 回传数据页经 UI 持久化：10 条 move line 均为操作人 `hvr.ginlong.outbound.13178`、操作时间 `2026-12-01 10:55:00`（服务器时间）。保存后通过 ORM 逐行确认均已写入。页面截图：[API06 Picking 回传数据页](evidence/api06_picking_ginlong_fields.png)。
+
+### 14.4 库存变化与 API06 备货完成回传
+
+库存按 `owner_id=742`、`KRWH/KRStock` 汇总。Create Picking 后仅有预留；实际数量只在 Validate 时变化。API06、API08 均未产生库存副作用。
+
+| 产品编码 | Validate 前实际数量 | Picking 预留量 | Validate 后实际数量 | API06 后 / API08 后 |
+|---|---:|---:|---:|---:|
+| `027602150008`（SN） | 34 | 8 | 26 | 26 / 26 |
+| `2307080002`（非 SN） | 400 | 5 | 395 | 395 / 395 |
+| `2351010003`（非 SN） | 50 | 10 | 40 | 40 / 40 |
+
+Validate 后未发货托盘库存：SN A：`CPTP2611130852=4`、`0853=3`、`0854=4`、`0855=4`、`0856=6`、`0857=5`；`0858` 已无在库数量。非 SN B：托盘 `IN26120100012-0001=395`；非 SN C：托盘 `IN26120100012-0002=40`。API06 及 API08 后上述数据相同，预留量为 0。
+
+API06 从 Done/outgoing Picking 实际作业行生成 Payload。发出前已将 Endpoint 临时设置为本机严格 Mock，API Log `14412`、API Event `12143` 均成功；Event attempt_count=`1`。Mock 捕获文件 [`outbound_received.jsonl`](hvr/project_flow/test_data/outbound_received.jsonl) 本轮新增第 25 行，请求方法 POST、Content-Type `application/json`、Mock HTTP 200，字段校验通过。
+
+API06 请求 Payload：
+
+```json
+{
+  "owner": "GINLONG",
+  "action": "CREATE",
+  "outboundOrderNo": "GLMOCK-13178-OUT-20261201-01",
+  "palletQty": "5",
+  "totalWeight": "0",
+  "snList": [
+    {"productSN":"105305D26A230177,MFA2610L010,1,027602150008,M0215","quantity":1.0,"palletCode":"CPTP2611130853","productCode":"027602150008","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"105305D26A230197,MFA2610L010,1,027602150008,M0215","quantity":1.0,"palletCode":"CPTP2611130857","productCode":"027602150008","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"2307080002","quantity":5.0,"palletCode":"IN26120100012-0001","productCode":"2307080002","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"2351010003","quantity":10.0,"palletCode":"IN26120100012-0002","productCode":"2351010003","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"105305D26A240053,MFA2609L015,1,027602150008,M0215","quantity":1.0,"palletCode":"CPTP2611130858","productCode":"027602150008","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"105305D26A240033,MFA2609L015,1,027602150008,M0215","quantity":1.0,"palletCode":"CPTP2611130858","productCode":"027602150008","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"105305D26A240052,MFA2609L015,1,027602150008,M0215","quantity":1.0,"palletCode":"CPTP2611130858","productCode":"027602150008","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"105305D26A240054,MFA2609L015,1,027602150008,M0215","quantity":1.0,"palletCode":"CPTP2611130858","productCode":"027602150008","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"105305D26A230153,MFA2610L010,1,027602150008,M0215","quantity":1.0,"palletCode":"CPTP2611130858","productCode":"027602150008","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"},
+    {"productSN":"105305D26A230124,MFA2610L010,1,027602150008,M0215","quantity":1.0,"palletCode":"CPTP2611130858","productCode":"027602150008","operator":"hvr.ginlong.outbound.13178","operationTime":"2026-12-01 10:55:00"}
+  ]
+}
+```
+
+Mock 响应及 API Log `14412` 的 `response_data`：
+
+```json
+{"returnStatus":"Y","exceptionInfo":"OK","operationTime":"2026-12-01 19:06:02"}
+```
+
+`palletQty="5"` 对应本次出库 move line 中 5 个不同的来源 Package；`totalWeight="0"` 来自相关产品档案 Ginlong 重量均为 0 的现有数据。非 SN 产品按协议既定方式以 `productCode` 填充 `productSN`，数量为实际出库数量 5、10；序列号保持原始完整字符串。
+
+### 14.5 离仓确认及 API08 发货完成回传
+
+在 Outbound Order `OO202612012077` 的 Ginlong 回传数据页点击“确认离仓并回传锦浪：发货完成”。API Log `14413`、API Event `12144` 成功，Mock 捕获文件本轮新增第 26 行；Mock HTTP 200，字段校验通过。
+
+API08 请求 Payload：
+
+```json
+{"outboundOrderNo":"GLMOCK-13178-OUT-20261201-01","action":"CREATE","shipmentConfirmed":"Y"}
+```
+
+Mock 响应：
+
+```json
+{"returnStatus":"Y","exceptionInfo":"OK","operationTime":"2026-12-01 19:06:33"}
+```
+
+ORM 复核订单 status=`outbound`、state=`confirm`；关联 Picking 仍只有 ID `2818`，没有创建第二张 Picking。API08 未生成库存移动；物理库存仍为 A=26、B=395、C=40。
+
+### 14.6 API09 出库后库存查询与编码限制
+
+使用内部 API User `110` 生成的短期 Token，经本地 API09 HTTP 路由调用；Token 调用后已通过 ORM 删除，不在报告中保存凭据。
+
+按开发库实际 WMS 库存货主及本地仓库编码查询：
+
+```json
+{"owner":"HVR07-20261119-OWNER-A","warehouse":"KRWH"}
+```
+
+本地 Odoo HTTP 200 响应及 API Log `14414`：
+
+```json
+{"returnStatus":"Y","exceptionInfo":"OK","operationTime":"2026-12-01 11:07:42","owner":"HVR07-20261119-OWNER-A","warehouse":"KRWH","inventoryList":[{"productCode":"021007040050","quantity":5.0},{"productCode":"024301110073","quantity":6.0},{"productCode":"027602150008","quantity":26.0},{"productCode":"2307080002","quantity":395.0},{"productCode":"2351010003","quantity":40.0}]}
+```
+
+其中本次出库三种产品结果与 ORM 实际物理库存一致。作为编码差异诊断，又按来源 API01 Log `13178` 原始 owner/warehouse 值调用 API09：
+
+```json
+{"owner":"GINLONG","warehouse":"9010"}
+```
+
+本地 Odoo HTTP 200 响应及 API Log `14415`：
+
+```json
+{"returnStatus":"N","exceptionInfo":"BUS01: API09 warehouse code must match exactly one configured Odoo warehouse","operationTime":"2026-12-01 11:10:10"}
+```
+
+再以 Ginlong owner code 配本地仓库代码核对：
+
+```json
+{"owner":"GINLONG","warehouse":"KRWH"}
+```
+
+本地 Odoo HTTP 200 响应及 API Log `14416`：
+
+```json
+{"returnStatus":"Y","exceptionInfo":"OK","operationTime":"2026-12-01 11:10:10","owner":"GINLONG","warehouse":"KRWH","inventoryList":[]}
+```
+
+原因由 ORM 关系核实：来源请求中的 Ginlong owner code `GINLONG` 匹配 `res.partner` ID `2892`；实际库存 Quant 的 `owner_id` 是 WMS partner ID `742`，其编码为 `HVR07-20261119-OWNER-A`。来源请求仓库 code `9010`，而现有 Odoo `stock.warehouse.code` 是 `KRWH`。当前冻结 API09 方案要求 owner、warehouse 按编码精确匹配并隔离未知值，不能用唯一仓库假设或名称回退。因此 API09 用本地 WMS owner/warehouse 标识可正确核对数量，但用来源 Ginlong 标识尚不能贯通；这是现有主数据/编码对应 Open Item，本次不猜测映射、不修改 API09 代码。
+
+### 14.7 结论、证据边界及环境恢复
+
+- **API03 → UI Create Picking/Validate → API06 Mock → API08 Mock：PASS（内部 Mock 业务链）。** 请求/响应、ORM 业务记录、库存变化和 Mock HTTP 次数相互一致；仅创建一张 Outgoing Picking。
+- **API09 本地 WMS 标识查询：PASS。** API09 返回物理量 A=26、B=395、C=40；没有扣除预留量，本次验证末尾 reserved quantity 均为 0。
+- **API09 用来源 API01 的 Ginlong 编码：BLOCKED。** owner/warehouse 标识不匹配现有 WMS stock owner/warehouse code；不得将本地 WMS 标识查询结果说成 Ginlong 原始编码已联调通过。后续需按既有项目规则确认编码对应，不在本次新增映射逻辑。
+- **API Log/Event：** API03 Log `14410`、Event `12142`；API06 Log `14412`、Event `12143`；API08 Log `14413`、Event `12144`；API09 Log `14414–14416`。Mock 在原 24 行基础上只新增 API06、API08 两条请求；未重复发送。
+- **Mock Endpoint 恢复：** API06/API08 配置均恢复为测试环境既有地址 `http://43.114.12.229:7003/API/WMS_JSON/TPL_Picking_Completed`、`http://43.114.12.229:7003/API/WMS_JSON/TPL_Shipment_Completed`，ORM 读回与测试前快照一致。回传期间实际请求均只发往 `127.0.0.1:18106`，恢复后未向 7003/7004 发送请求。
+- **清理：** 本轮 API09 临时 Token 调用后已删除；此前 API03 的短期测试 Token ID `1069` 已清理。Endpoint 快照及临时密码文件已删除。出库订单、Picking、API Log/Event、Mock 捕获记录和库存均保留。
+- **真实联调统计不变：** 本节记录的 API03、API06、API08、API09 均属于内部测试/本地 Mock，不计入真实 Ginlong 统计；此前 §9–§10 的真实调用统计未重算。

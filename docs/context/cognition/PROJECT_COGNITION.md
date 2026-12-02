@@ -2,8 +2,8 @@
 
 | 项目 | 内容 |
 |---|---|
-| 版本 | v3.0 |
-| 日期 | 2026-11-23 |
+| 版本 | v3.1 |
+| 日期 | 2026-12-01 |
 | 状态 | 项目用户确认的架构认知 |
 | 适用范围 | `ginlong_apis`、`karlrapp_gateway`、现有 Odoo WMS 及三系统集成开发 |
 
@@ -202,6 +202,20 @@ Ginlong 入站 UPDATE 复用对应现有 WMS 业务模型的修改逻辑；`audi
 - API09 只读，不扣减预留量、不生成库存移动或调整。当前开发库没有真实内部库存记录；模拟库存自动化只能验证查询与隔离行为，不能视作 Karl Rapp 到 Odoo 的库存同步证据。
 - Ginlong 管理界面复用现有 Settings、`world.depot.api.log` 和 WMS 业务模型。回传日志通过单一 Reference 字段定位原业务单据，库存管理员只读访问；失败后用户返回原单据使用既有按钮，不建立独立重发流程。
 
+### 5.3 Ginlong Endpoint 与调用身份
+
+以下地址是项目负责人于 2026-12-01 最新确认的 **Odoo → Ginlong 回传**环境地址，替代此前文档中记录的旧地址用于当前配置。路径中的 `{objectid}` 按 Ginlong 接口 Object ID 替换。
+
+| 环境 | Base URL |
+|---|---|
+| 测试 | `http://43.114.12.229:7003/API/WMS_JSON/{objectid}` |
+| 正式 | `http://43.114.12.229:7004/API/WMS_JSON/{objectid}` |
+
+- 回传使用 HTTP POST、`Content-Type: application/json`；Ginlong 回传接口无需额外 API Key 或 Token。正式环境地址仅供配置依据，未获授权不得访问。
+- 以上地址只用于 Odoo 主动回传 Ginlong。Ginlong 调用 Odoo 的 API01/03/05/07/09 是另一方向，继续按 `worlddepot` API User/Token 认证；不得把回传 Endpoint 或“无鉴权”规则套用到入站接口。
+- 联调记录按已认证 API User 身份识别入站调用；无效/过期 Token 日志没有可确认的 API User 时应单独归类。出站记录同时核对执行回传的 Odoo 用户和目标 Endpoint；本地 Mock、自动化及 HVR 调用不计作 Ginlong 真实联调。
+- Endpoint 的历史变更应保留在联调记录中；报告必须注明使用的环境地址，不得把旧地址超时或本地 Mock 成功算作当前 Ginlong 测试环境成功。
+
 ## 6. 安全与开发约束
 
 1. Gateway 对外部文件/XML 做必要安全解析，并限制文件大小、格式及结构。
@@ -239,3 +253,4 @@ Ginlong 入站 UPDATE 复用对应现有 WMS 业务模型的修改逻辑；`audi
 | v2.8 | 2026-11-18 | 明确 API01 可按 owner 编码复用或创建货主档案并关联入库单；API03 必须按 owner+productCode 找现有产品，缺失拒绝且不自动创建产品，产品由 API07 维护。 |
 | v2.9 | 2026-11-18 | 记录项目负责人授权并实施 API01/03 货主规则：API01 按货主编码复用或创建唯一货主档案并关联订单；API03 只接受已存在货主及货主+产品组合，缺失时拒绝订单，不创建产品。 |
 | v3.0 | 2026-11-23 | 明确 API01/API05 原材料使用 `productSN=productCode` 按托盘保存数量、允许相同伪 SN 跨托盘重复、所有产品逐编码核对 details 与 snList 汇总且保留托盘分布；真实 SN 仍单件数量为 1。 |
+| v3.1 | 2026-12-01 | 登记项目负责人最新确认的 Ginlong 回传测试/正式地址；区分 Odoo 出站回传与 Ginlong 入站认证，并明确联调报告按 API User、回调操作用户、Endpoint 分类，Mock/HVR 不计为真实 Ginlong 联调。 |

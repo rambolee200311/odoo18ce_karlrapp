@@ -14,6 +14,9 @@
     # Dependencies
     'depends': ['web'],
 
+    'data': [
+        'security/ir.model.access.csv',
+    ],
     # Views & Data
     'assets': {
         'web.assets_backend': [

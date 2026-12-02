@@ -216,7 +216,7 @@ class OutboundOrder(models.Model):
     is_auto_moves = fields.Boolean(
         string="Auto Create Move Lines",
         default=True,
-        help="Automatically create stock moves for this outbound order."
+        help="历史兼容字段；当前 Create Picking 会依据订单数量及托盘/SN选择校验并预留完整库存。"
     )
     # hoymiles 特有字段 delivery instruction
     delivery_issuance_time = fields.Datetime(string='Delivery Issue Time', readonly=True,

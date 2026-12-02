@@ -7,3 +7,11 @@ access_wd_vendor_cost_quotation,vendor.cost.quotation,model_vendor_cost_quotatio
 access_wd_vendor_cost_quotation_line,vendor.cost.quotation.line,model_vendor_cost_quotation_line,,1,1,1,1
 access_wd_charge_quotation_add_wizard,charge.quotation.add.wizard,model_charge_quotation_add_wizard,,1,1,1,1
 access_wd_charge_quotation_add_wizard_line,charge.quotation.add.wizard.line,model_charge_quotation_add_wizard_line,,1,1,1,1
+access_world_depot_charge_unit_administrator,world.depot.charge.unit administrator,model_world_depot_charge_unit,base.group_system,1,1,1,1
+access_world_depot_charge_item_administrator,world.depot.charge.item administrator,model_world_depot_charge_item,base.group_system,1,1,1,1
+access_charge_quotation_administrator,charge.quotation administrator,model_charge_quotation,base.group_system,1,1,1,1
+access_charge_quotation_line_administrator,charge.quotation.line administrator,model_charge_quotation_line,base.group_system,1,1,1,1
+access_vendor_cost_quotation_administrator,vendor.cost.quotation administrator,model_vendor_cost_quotation,base.group_system,1,1,1,1
+access_vendor_cost_quotation_line_administrator,vendor.cost.quotation.line administrator,model_vendor_cost_quotation_line,base.group_system,1,1,1,1
+access_charge_quotation_add_wizard_administrator,charge.quotation.add.wizard administrator,model_charge_quotation_add_wizard,base.group_system,1,1,1,1
+access_charge_quotation_add_wizard_line_administrator,charge.quotation.add.wizard.line administrator,model_charge_quotation_add_wizard_line,base.group_system,1,1,1,1
