@@ -20,6 +20,7 @@ README.md
 !docs/guide/user/README.md
 requirements.txt
 !mymodules/worlddepot/requirements.txt
+!mymodules/ginlong_apis/requirements.txt
 SECURITY.md
 setup.cfg
 setup.py

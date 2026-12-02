@@ -4,7 +4,8 @@
 |---|---|
 | 报告状态 | **In Progress** |
 | 联调起始日期 | 2026-11-30 |
-| 统计截止时间 | 2026-12-01 16:23:29（Asia/Shanghai；API Log 13183 的 Request Time；最新 Ginlong Log ID 13183） |
+| 远端联调日志统计截止时间 | 2026-12-01 16:23:29（Asia/Shanghai；API Log 13183 的 Request Time；最新已核实远端 Ginlong Log ID 13183） |
+| 本地实现/自动化补充截至 | 2026-12-02；仅追加本地代码、Mock 和测试证据，不代表远端日志统计已更新 |
 | 数据库 | 本地开发库 `odooce_karlrapp` |
 | 证据来源 | `world.depot.api.log` 的 ORM 只读查询、API User/Token 所属关系、当前 Ginlong Endpoint 配置、Git 变更记录及项目负责人提供的环境地址 |
 | 结论范围 | 当前日志窗口的真实远端调用识别及进展；不是最终项目验收 |
@@ -312,16 +313,16 @@ API01 Log 13178 Add 成功，来源 API User 110；其实际发起方因凭据�
 | API06 | 无日志 | 以真实备货事件回传测试环境，核对 payload 与备货事件边界 |
 | API07 | 33 条日志；10 条具有 HVR/Mock 明确证据，其它调用来源待确认 | 按共享凭据下普通业务记录与实际调用时间核实 Ginlong Add/Upsert；不得用 HVR 帐号名推定内部 |
 | API08 | 本窗口无远端调用；此前用户已批准业务验收通过 | 使用当前测试 Endpoint 执行一次发货状态回传；不因此前批准省略真实远端记录 |
-| API09 | 当前 4 条均为与 GLMOCK 流程关联的本地 Mock，2 成功、2 编码错误；测试端点真实调用未确认 | `warehouse=8010` 与本地 `KRWH` 不一致仍未解决；按最新契约继续确认真实仓库编码，不把 Mock 结果算真实联调 |
+| API09 | 原统计窗口 4 条均为与 GLMOCK 流程关联的本地 Mock。新增 8099 本地 HTTP 验证 Log 15133–15136：重启前旧 Registry 的 15133/15134 失败；重启后 15135 对 8013 成功、15136 对未知 8010 返回 BUS01。均非 Ginlong 远端调用 | 本地 `KRWH → 8013` 编码已配置并通过 8099 HTTP 核验；真实测试 Endpoint 联调仍待执行 |
 | API10 | 无日志 | 使用实际盘点结果回传测试 Endpoint，核对独立盘点数据来源 |
 
 ## 10. 当前总体判断
 
-- **真实测试环境远端回传：** API02 7003 为 7 次（4Y、3N），API04 7003 为 7 次（4Y、1N、2 未知），合计 14 次（8Y、4N、2 未知）；旧地址另有 2 次超时。一次成功不自动等于接口整体验收通过。
+- **真实测试环境远端回传：** 本次经核实日志截止时，API02 7003 为 7 次（4Y、3N），API04 7003 为 7 次（4Y、1N、2 未知），合计 14 次（8Y、4N、2 未知）；旧地址另有 2 次超时。API06 于 12-02 的新增证据是本地 Mock 自动化，不计为 Ginlong 远端调用。一次成功不自动等于接口整体验收通过。
 - **Ginlong 主动调用 Odoo 的入站：** 18 条可由 HVR/Mock 业务标记确认内部；109 条来源待确认。API User 110 的凭据已提供 Ginlong 获取 Token 使用，但也出现在内部 HVR 请求中，所以普通业务号需项目负责人结合业务号、时间及真实联调记录逐单确认。不得用 API User 名称、所属项目或 127.0.0.1 代替来源证明。
-- **内部 Mock：** API07/API01/API02/API04/API09 的 `GLMOCK-IN-A57820A` 连续业务流有本地请求/响应与库存查询日志，详见 §6.3；不计入远端 7003 调用。
+- **内部 Mock / 本地 HTTP：** API07/API01/API02/API04/API09 的 `GLMOCK-IN-A57820A` 连续业务流有本地请求/响应与库存查询日志，详见 §6.3；API09 本次编码识别验证见 §16。均不计入远端 7003 调用。
 - **生产联调：** 没有访问 7004 正式环境的记录。
-- **未决业务/技术事项：** API09 `warehouse=8010` 与本地 `KRWH` 不一致；API04 早期 `quantity=3.0` 拒绝与后续成功响应不一致；API04 第一次超时经过本机 7897 代理，但运行时选用该代理的原因/具体延迟环节尚未由 Odoo、代理或锦浪日志共同确认；109 条入站请求来源仍待按实际业务记录确认。
+- **未决业务/技术事项：** API09 本地仓库编码已映射为 `KRWH → 8013`，但仍需在 Ginlong 测试 Endpoint 做远端联调；API04 早期 `quantity=3.0` 拒绝与后续成功响应不一致；API04 第一次超时经过本机 7897 代理，但运行时选用该代理的原因/具体延迟环节尚未由 Odoo、代理或锦浪日志共同确认；109 条入站请求来源仍待按实际业务记录确认。
 - **总体状态：** **In Progress**。API02/API04 已有 7003 测试环境远端响应；其它接口仍按表中状态处理。不得据本报告宣称十个 API 全部联调通过。
 
 ## 11. 更新记录
@@ -333,6 +334,8 @@ API01 Log 13178 Add 成功，来源 API User 110；其实际发起方因凭据�
 | v0.1 更新 | 2026-12-01 | 追加五个回传 API 可配置读取超时的本地实现、模块版本、全量自动化回归与 8099 启动证据，并记录 API03 customer 缺省使用 API User 项目 owner 的映射；本节不增加真实 Ginlong 调用统计。 |
 | v0.1 更新 | 2026-12-01 | 追加 Outbound Order FIFO/指定托盘/SN 的原子预检与库存预留实现、7 项定向 Odoo 自动化结果及 8099 普通用户 UI/ORM 验证；按非真实联调分类，不改变真实 Ginlong 调用统计。 |
 | v0.1 更新 | 2026-12-01 | 追加以 API Log 13178 实际入库库存为来源的 API03→UI Picking→API06/API08 本机 Mock 出库链、完整 Payload/响应、库存及 API09 核对；标明本地 WMS 标识查询通过、原始 Ginlong owner/warehouse 编码仍不匹配；不改变真实 Ginlong 调用统计。 |
+| v0.1 更新 | 2026-12-02 | 补充 API06 操作人员来源修正：从关联 Picking 的 `user_id.login` 读取 `operator`，时间仍取 `date_done`；移除逐作业行操作人员/时间输入。记录当前 Picking 01049 ORM 数据、模块 18.0.2.0.67、定向 5 项及 Ginlong 全量 105 项 Mock/自动化通过；没有新增真实 Ginlong HTTP 调用，远端统计仍截止于 Log 13183。 |
+| v0.1 更新 | 2026-12-02 | 增补 API09 仓库编码字段、`KRWH → 8013` 主数据及 8099 本地 HTTP 结果；逐条保留重启前旧 Registry 的失败 Log 15133/15134 与重启后通过/拒绝结果 Log 15135/15136；10 项定向自动化 0 failed/0 error。此项不计入真实 Ginlong 联调次数。 |
 
 ## 12. 2026-12-01 本地实现更新（非真实联调）
 
@@ -630,3 +633,112 @@ ORM 复核订单 status=`outbound`、state=`confirm`；关联 Picking 仍只有 
 - **Mock Endpoint 恢复：** API06/API08 配置均恢复为测试环境既有地址 `http://43.114.12.229:7003/API/WMS_JSON/TPL_Picking_Completed`、`http://43.114.12.229:7003/API/WMS_JSON/TPL_Shipment_Completed`，ORM 读回与测试前快照一致。回传期间实际请求均只发往 `127.0.0.1:18106`，恢复后未向 7003/7004 发送请求。
 - **清理：** 本轮 API09 临时 Token 调用后已删除；此前 API03 的短期测试 Token ID `1069` 已清理。Endpoint 快照及临时密码文件已删除。出库订单、Picking、API Log/Event、Mock 捕获记录和库存均保留。
 - **真实联调统计不变：** 本节记录的 API03、API06、API08、API09 均属于内部测试/本地 Mock，不计入真实 Ginlong 统计；此前 §9–§10 的真实调用统计未重算。
+
+## 15. 2026-12-02 API06 操作人员来源调整（本地实现与 Mock 验证）
+
+**分类：本地实现 + Odoo 自动化/本机 Mock，不计入真实 Ginlong 联调次数。** 本次未向 `43.114.12.229:7003` 或 `:7004` 发送请求，未改变 §2 远端调用数及 API06 的真实联调状态。
+
+### 15.1 问题与调整
+
+- 出库订单 `RDN26120100001` 关联 Done/outgoing Picking `KRWH/KROUT/01049`。此前 API06 要求每条 `stock.move.line.ginlong_operator_code` 非空，因此即使实际 Picking 已完成、但逐行字段为空，按钮仍在发送前报“缺少 Ginlong 操作人员编码”；该检查阻止了 HTTP 请求。
+- 按项目负责人决定，API06 不再要求业务用户逐行录入 Ginlong 操作人员或操作时间。Payload 的每条 `operator` 改为读取关联 `stock.picking.user_id.login`（Picking 现有负责人登录名）；`operationTime` 继续读取所属 Picking 的 `date_done`。
+- 实际 Odoo 字段为 `stock.picking.user_id`（界面标签 Responsible/负责人），不是 `write_uid`，也不是回传按钮用户。ORM 只读检查 Picking `KRWH/KROUT/01049`：`state=done`、`user_id.login=22143226@qq.com`、`date_done=2026-12-02 01:20:26`。因此该单在新的 API06 Payload 中可直接使用已有 Picking 数据，不必编辑每条作业行。
+- Ginlong Picking Notebook 已移除 `ginlong_operator_code` 和 `ginlong_operation_time` 两个逐行输入项。既有字段和历史值保留，但当前 API06 不再读取它们；Picking Form 原有负责人字段继续作为取值来源。
+
+### 15.2 验证与交付
+
+| 验证 | 实际结果 | 证据 |
+|---|---|---|
+| API06 定向 Odoo 用例 | 5 post-tests，0 failed，0 error | `/private/tmp/api06_operator_pick_owner_20261202.log`；覆盖 Payload 负责人来源、空逐行字段仍可回传、真实回传按钮到本机 Mock、重复回传交互及同一 Picking 的 `date_done` |
+| Ginlong 模块全量回归 | 105 post-tests，0 failed，0 error | `/private/tmp/api06_operator_pick_owner_20261202_full.log` |
+| ORM 页面检查 | Picking 回传页不再含逐行 `ginlong_operator_code`/`ginlong_operation_time` 输入；示例 Picking 负责人、完成状态和完成时间均存在 | 本地 Odoo Shell ORM 输出；只读，没有修改业务记录 |
+| 部署检查 | `ginlong_apis` installed/latest 均为 `18.0.2.0.67`；8099 `/web/login` 返回 HTTP 200 | 本地 Odoo ORM 和 HTTP 检查；服务恢复运行 |
+| Git 记录 | `91eb632 Use picking responsible for API06 operator` 已推送至 `origin/main` | `main` 与 `origin/main` 同步 |
+
+本次成功仅证明 API06 在本地从现有 Picking 负责人和 `date_done` 生成 Payload、并可通过按钮发送到测试 Mock；不证明 Ginlong 接受 Odoo 登录名作为其 `operator` 编码。当前 Picking 的 `user_id.login` 按已批准的取值决定发送；若锦浪在真实联调中要求独立员工编码，再依据其反馈更新协议映射。真实 API06 联调状态仍为待联调。
+
+## 16. 2026-12-02 API09 Ginlong 仓库编码（本地实现及 HTTP 验证）
+
+**分类：本地实现 + 8099 本机 HTTP/自动化测试，不属于 Ginlong 远端联调。** API User 使用的临时 Token 由 Codex 本地验证脚本通过 ORM 创建并在请求后删除；这两次请求不是 Ginlong 发起。API Log 本身没有保存 API User 字段，不能从 `create_uid=OdooBot` 或请求源 IP推断外部调用者；本节分类依据是本地验证脚本的实际执行记录。未使用真实 Ginlong Endpoint。
+
+### 16.1 编码规则与实现
+
+- 项目负责人确认：现有 Odoo 仓库 `KRWH` 对应 Ginlong 仓库编码 `8013`。该事实已加入项目根目录 `AGENTS.md`。
+- `ginlong_apis` 在既有 `stock.warehouse` 上增加可选 `ginlong_warehouse_code`（Char，40）；非空值唯一，输入值去除首尾空白。仓库表单将此字段显示在 Odoo 内部 Warehouse Code 附近；原生 `code` 未改。
+- API09 只用 `ginlong_warehouse_code` 匹配请求 `warehouse`，响应回传同一 Ginlong 编码。未知编码返回 `BUS01` 并明确指出未配置的编码；不回退使用 Odoo 内部 `code`。owner 匹配、实际物理库存数量、货主隔离及只读规则保持不变。
+- 本地开发库通过 ORM 设置 `stock.warehouse` ID 1：`name=KarlRapp-WH`、Odoo `code=KRWH`、Ginlong `ginlong_warehouse_code=8013`；唯一匹配数为 1。
+
+### 16.2 API09 定向测试
+
+| 验证 | 实际结果 | 证据 |
+|---|---|---|
+| Odoo 自动化定向测试 | 10 post-tests，0 failed，0 error | `/private/tmp/ginlong_api09_warehouse_targeted_20261202.log`。覆盖物理库存/只读、标准 Picking、未知 owner、owner+warehouse 交叉隔离、字段校验、内部仓库码不得回退、可选/空白规范化/唯一约束、真实路由日志、未知 Ginlong 仓库 HTTP 错误和 API09 限流 |
+| Python/XML 检查 | PASS | `wms_extensions.py`、`services.py`、测试文件 `py_compile`；仓库视图 XML 由 lxml 解析；`git diff --check` 通过 |
+| 字段与仓库 Form View | PASS | ORM 显示 `ginlong_warehouse_code` 为 Char(40)；合并后的 `stock.warehouse` Form View 包含该字段；KRWH→8013 唯一匹配 |
+| 本地模块状态 | PASS | `ginlong_apis` installed/latest 均为 `18.0.2.0.68`；8099 `/web/login` HTTP 200，重启后 Registry 加载当前代码 |
+
+### 16.3 8099 实际 HTTP 请求/响应
+
+请求目标为本地 `POST /api/ginlong/TPL_Stock_Query`，Header 认证凭据不写入报告。调用由本地脚本发起，使用短期临时 Token；Token 已在请求后通过 ORM 删除。每次请求都有独立 API Log：
+
+**Log 15135：已配置编码 `8013`**
+
+请求：
+
+~~~json
+{"owner":"GINLONG","warehouse":"8013"}
+~~~
+
+响应：
+
+~~~json
+{"returnStatus":"Y","exceptionInfo":"OK","operationTime":"2026-12-02 03:04:05","owner":"GINLONG","warehouse":"8013","inventoryList":[]}
+~~~
+
+结果：HTTP 200 / `returnStatus=Y`；请求与响应均使用 Ginlong 仓库编码 `8013`。该 owner 在该仓库当前没有可返回库存，因此 `inventoryList=[]`；这只验证编码映射及响应字段，不构成远端真实库存联调。
+
+**Log 15136：不存在的编码 `8010`**
+
+请求：
+
+~~~json
+{"owner":"GINLONG","warehouse":"8010"}
+~~~
+
+响应：
+
+~~~json
+{"returnStatus":"N","exceptionInfo":"BUS01: 锦浪仓库编码 8010 未配置","operationTime":"2026-12-02 03:04:05"}
+~~~
+
+结果：HTTP 200 / `returnStatus=N`；未返回 `inventoryList`，也没有匹配其他仓库的库存。
+
+### 16.4 旧 Registry 失败证据与状态边界
+
+- 首次在 8099 请求 `8013`、`8010` 时，在线进程尚未重载新 Registry：Log 15133/15134 均返回旧通用错误 `API09 warehouse code must match exactly one configured Odoo warehouse`。本地 Odoo 自动化测试当时已通过，但实际服务仍加载旧代码；此失败证据保留。
+- 按原配置重启 8099 后再次请求，Log 15135/15136 得到上列新行为。没有删除或覆盖前两条失败日志。
+- 本地 Odoo 版本与 HTTP 证据只能证明 API09 在当前开发环境执行已确认的编码映射；锦浪测试地址 `:7003` 的真实调用及生产 `:7004` 均未访问。API09 的 Ginlong 远端联调仍待执行；本地 Mock/HTTP 结果不计入真实联调次数。
+
+## 17. 入库、出库 Picking 明细的 owner 完整性核对
+
+**检查方式：** 2026-12-02 使用本地开发库 `odooce_karlrapp` 的 Odoo ORM 只读检查全部关联入库/出库订单的 Picking、订单 `owner` 及 `stock.move.line.owner_id`；未修改数据，也未执行测试。
+
+### 17.1 入库
+
+- 创建 Receipt 的 `world.depot.inbound.order.action_create_stock_picking` 将订单 `record.owner` 写入新建 `stock.picking.owner_id`。
+- 该方法创建 `stock.move.line` 时没有逐行直接传 `owner_id`。Odoo 在 Picking 完成入库时，会将 Picking 的 `owner_id` 写到其 move lines，再完成库存移动。因此，已验证的**完成态**入库明细具有 owner；尚未 Validate 的 Receipt 在过账前不应只凭 Picking 表头推断 move line 已经有 owner。
+- ORM 全量结果：14 张关联入库 Picking（14 张 Done），共 87 条 move line；Done 行中 owner 缺失 0 条、与订单 owner 不一致 0 条、订单无 owner 0 张。
+- 示例：入库单 `IO202612013658` / Picking `KRWH/KRIN/01525`，订单和 Picking owner 均为 ID 742（`HVR07-20261119 测试货主 A`），36 条 move line 的 `owner_id` 全部为 ID 742。`IO202612013657` / `KRWH/KRIN/01524` 的 7 条明细同样全部为订单 owner ID 3081（`2110`）。
+
+### 17.2 出库
+
+- 当前 Create Picking 入口 `action_create_picking_PICK` 使用库存分配方法；分配时以 `stock.quant.owner_id` 调用 Odoo `_update_reserved_quantity`，由实际被预留库存的 owner 传到 move line。出库 Picking 表头本身没有从出库订单设置 `owner_id`；核对样本中的出库 Picking 表头 `owner_id` 为空，但其明细行 owner 均已填写。
+- ORM 全量结果：12 张关联出库 Picking、28 条 move line；其中 10 张 Done（26 行）、2 张 `assigned`（2 行）。全部 move line 均有 `owner_id`，且与各自出库订单 owner 一致；缺失 0 条、不匹配 0 条、订单无 owner 0 张。
+- 示例：出库单 `OO202612022078` / Picking `KRWH/KROUT/01049` 的订单 owner 为 ID 742；Picking 表头 owner 为空，但 2 条 Done move line 均为 ID 742。`OO202612012077` / Picking `KRWH/KROUT/01048` 的 10 条 Done 明细也全部匹配订单 owner ID 742。
+- **代码边界：** 当前候选库存查询按产品、库位、托盘和 Lot/SN 过滤，未显式再按订单 owner 过滤 Quant；move line owner 因而来自所选 Quant。现有 12 张 Picking 的结果都与订单 owner 相同，但实现没有额外断言“候选 Quant 的 owner 必须等于订单 owner”。如果该条件是必须的跨货主保护，需另行确认并补充分配过滤/校验；本次仅记录现状，不修改代码。
+
+### 17.3 结论
+
+- 对当前数据库已生成的出入库作业明细，`stock.move.line.owner_id` 均完整，且与订单 owner 一致。
+- 入库通过订单 owner → Picking owner → Done 时 move line owner 传递；出库通过已分配 Quant 的 owner → move line 传递。两条路径的实现方式不同。
+- 出库 Picking 表头 owner 为空不等于出库明细 owner 缺失；但若验收要求 Picking 表头也必须填 owner，或要求出库分配逻辑强制限定订单 owner，现有证据不能视为已满足，需另行明确验收要求。

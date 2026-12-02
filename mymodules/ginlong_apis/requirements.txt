@@ -1,0 +1,4 @@
+# Ginlong APIs 直接使用 requests 发送回调 HTTP 请求。
+# 版本条件与仓库根目录 Odoo requirements.txt 保持一致。
+requests==2.25.1 ; python_version < '3.11'
+requests==2.31.0 ; python_version >= '3.11'

@@ -1098,11 +1098,11 @@ def api09(env, payload):
     validate_payload("API09", payload, direction="request")
 
     warehouses = env["stock.warehouse"].sudo().with_context(active_test=False).search(
-        [("code", "=", payload["warehouse"])], limit=2
+        [("ginlong_warehouse_code", "=", payload["warehouse"])], limit=2
     )
     if len(warehouses) != 1:
         raise ValidationError(
-            "API09 warehouse code must match exactly one configured Odoo warehouse"
+            "锦浪仓库编码 %s 未配置" % payload["warehouse"]
         )
     warehouse = warehouses
     owners = env["res.partner"].sudo().with_context(active_test=False).search(
@@ -1116,7 +1116,7 @@ def api09(env, payload):
             "exceptionInfo": "OK",
             "operationTime": fields.Datetime.to_string(fields.Datetime.now()),
             "owner": payload["owner"],
-            "warehouse": payload["warehouse"],
+            "warehouse": warehouse.ginlong_warehouse_code,
             "inventoryList": [],
         }
 
@@ -1143,6 +1143,6 @@ def api09(env, payload):
         "exceptionInfo": "OK",
         "operationTime": fields.Datetime.to_string(fields.Datetime.now()),
         "owner": payload["owner"],
-        "warehouse": payload["warehouse"],
+        "warehouse": warehouse.ginlong_warehouse_code,
         "inventoryList": inventory,
     }

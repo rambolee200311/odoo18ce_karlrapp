@@ -20,6 +20,46 @@ class ResPartner(models.Model):
     ]
 
 
+class StockWarehouse(models.Model):
+    """在既有仓库档案上维护 Ginlong 使用的仓库编码。"""
+
+    _inherit = "stock.warehouse"
+
+    ginlong_warehouse_code = fields.Char(
+        string="Ginlong 仓库编码", size=40, copy=False, index=True,
+        help="Ginlong API09 使用此编码识别仓库；Odoo 原生 Warehouse Code 保持不变。",
+    )
+
+    _sql_constraints = [
+        (
+            "ginlong_warehouse_code_unique",
+            "unique(ginlong_warehouse_code)",
+            "Ginlong warehouse code must identify one Odoo warehouse.",
+        ),
+    ]
+
+    @staticmethod
+    def _normalize_ginlong_warehouse_values(values):
+        """把未填写或纯空格编码存为 False，使 SQL 唯一约束只约束非空编码。"""
+        normalized = dict(values)
+        code = normalized.get("ginlong_warehouse_code")
+        if isinstance(code, str):
+            code = code.strip()
+            normalized["ginlong_warehouse_code"] = code or False
+        return normalized
+
+    @api.model_create_multi
+    def create(self, vals_list):
+        """规范化可选 Ginlong 编码后创建仓库记录。"""
+        return super().create([
+            self._normalize_ginlong_warehouse_values(values) for values in vals_list
+        ])
+
+    def write(self, vals):
+        """规范化 Ginlong 编码后写入，不改变 Odoo 原生仓库编码。"""
+        return super().write(self._normalize_ginlong_warehouse_values(vals))
+
+
 class InboundOrder(models.Model):
     """扩展现有入库 Order 保存 Ginlong 指令及客户收货明细入口。"""
 

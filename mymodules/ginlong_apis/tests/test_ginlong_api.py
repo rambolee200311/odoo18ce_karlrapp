@@ -196,6 +196,7 @@ class TestGinlongAPI(TransactionCase):
         cls.owner = cls.env["res.partner"].create({"name": "Ginlong API test owner", "is_company": True})
         cls.owner.ginlong_owner_code = "OWNER-01"
         cls.warehouse = cls.env.ref("stock.warehouse0")
+        cls.warehouse.ginlong_warehouse_code = "GINLONG-API-TEST-WH"
         cls.project = cls.env["project.project"].create({
             "name": "Ginlong API test project",
             "owner": cls.owner.id,
@@ -3925,9 +3926,9 @@ class TestGinlongAPI(TransactionCase):
         quant_domain = [("location_id", "child_of", self.warehouse.view_location_id.id)]
         before_quants = quant_model.search(quant_domain).read(["quantity", "reserved_quantity", "write_date"])
         before_moves = self.env["stock.move"].sudo().search_count([])
-        owner_one = services.api09(self.env, {"owner": "OWNER-01", "warehouse": self.warehouse.code})
-        owner_two = services.api09(self.env, {"owner": "OWNER-02", "warehouse": self.warehouse.code})
-        empty_owner = services.api09(self.env, {"owner": "OWNER-EMPTY", "warehouse": self.warehouse.code})
+        owner_one = services.api09(self.env, {"owner": "OWNER-01", "warehouse": self.warehouse.ginlong_warehouse_code})
+        owner_two = services.api09(self.env, {"owner": "OWNER-02", "warehouse": self.warehouse.ginlong_warehouse_code})
+        empty_owner = services.api09(self.env, {"owner": "OWNER-EMPTY", "warehouse": self.warehouse.ginlong_warehouse_code})
         after_quants = quant_model.search(quant_domain).read(["quantity", "reserved_quantity", "write_date"])
 
         self.assertEqual(set(owner_one), {
@@ -3936,7 +3937,7 @@ class TestGinlongAPI(TransactionCase):
         self.assertEqual(owner_one["returnStatus"], "Y")
         self.assertEqual(owner_one["exceptionInfo"], "OK")
         self.assertEqual(owner_one["owner"], "OWNER-01")
-        self.assertEqual(owner_one["warehouse"], self.warehouse.code)
+        self.assertEqual(owner_one["warehouse"], self.warehouse.ginlong_warehouse_code)
         self.assertEqual(owner_one["inventoryList"], [
             {"productCode": self.product.ginlong_product_code, "quantity": 5.75},
             {"productCode": second_product_same_owner.ginlong_product_code, "quantity": 7.13},
@@ -4020,8 +4021,8 @@ class TestGinlongAPI(TransactionCase):
         before_query_moves = self.env["stock.move"].search_count([
             ("product_id", "in", (product_a1 | product_b1 | product_a2).ids),
         ])
-        result_a = services.api09(self.env, {"owner": "OWNER-01", "warehouse": self.warehouse.code})
-        result_b = services.api09(self.env, {"owner": "CC005-OWNER-B", "warehouse": self.warehouse.code})
+        result_a = services.api09(self.env, {"owner": "OWNER-01", "warehouse": self.warehouse.ginlong_warehouse_code})
+        result_b = services.api09(self.env, {"owner": "CC005-OWNER-B", "warehouse": self.warehouse.ginlong_warehouse_code})
         self.assertEqual(result_a["inventoryList"], [
             {"productCode": "CC005-P001", "quantity": 100.0},
             {"productCode": "CC005-P002", "quantity": 200.0},
@@ -4061,7 +4062,7 @@ class TestGinlongAPI(TransactionCase):
 
         response = services.api09(self.env, {
             "owner": "OWNER-DOES-NOT-EXIST",
-            "warehouse": self.warehouse.code,
+            "warehouse": self.warehouse.ginlong_warehouse_code,
         })
 
         self.assertEqual(response["owner"], "OWNER-DOES-NOT-EXIST")
@@ -4077,6 +4078,7 @@ class TestGinlongAPI(TransactionCase):
         warehouse_b = self.env["stock.warehouse"].create({
             "name": "Ginlong API09 matrix warehouse B",
             "code": "WHB",
+            "ginlong_warehouse_code": "GINLONG-API09-WHB",
             "company_id": self.env.company.id,
         })
         product_a = self.env["product.product"].create({
@@ -4130,10 +4132,10 @@ class TestGinlongAPI(TransactionCase):
         })
 
         combinations = (
-            (self.owner.ginlong_owner_code, self.warehouse.code, "P001", 100.0),
-            (self.owner.ginlong_owner_code, warehouse_b.code, "P001", 200.0),
-            (owner_b.ginlong_owner_code, self.warehouse.code, "P001", 300.0),
-            (owner_b.ginlong_owner_code, warehouse_b.code, "P002", 400.0),
+            (self.owner.ginlong_owner_code, self.warehouse.ginlong_warehouse_code, "P001", 100.0),
+            (self.owner.ginlong_owner_code, warehouse_b.ginlong_warehouse_code, "P001", 200.0),
+            (owner_b.ginlong_owner_code, self.warehouse.ginlong_warehouse_code, "P001", 300.0),
+            (owner_b.ginlong_owner_code, warehouse_b.ginlong_warehouse_code, "P002", 400.0),
         )
         for owner_code, warehouse_code, product_code, quantity in combinations:
             with self.subTest(owner=owner_code, warehouse=warehouse_code):
@@ -4153,13 +4155,13 @@ class TestGinlongAPI(TransactionCase):
         })
         empty_inventory = services.api09(self.env, {
             "owner": owner_without_stock.ginlong_owner_code,
-            "warehouse": self.warehouse.code,
+            "warehouse": self.warehouse.ginlong_warehouse_code,
         })
         self.assertEqual(empty_inventory["inventoryList"], [])
 
         unknown_owner_result = services.api09(self.env, {
             "owner": "OWNER-DOES-NOT-EXIST",
-            "warehouse": self.warehouse.code,
+            "warehouse": self.warehouse.ginlong_warehouse_code,
         })
         self.assertEqual(unknown_owner_result["inventoryList"], [])
         with self.assertRaises(ValidationError):
@@ -4176,13 +4178,13 @@ class TestGinlongAPI(TransactionCase):
     def test_api09_validates_required_fields(self):
         """验证 API09 在库存 ORM 查询前拒绝缺失或空白请求字段。"""
         cases = (
-            ({"warehouse": self.warehouse.code}, ValueError),
+            ({"warehouse": self.warehouse.ginlong_warehouse_code}, ValueError),
             ({"owner": "OWNER-01"}, ValueError),
-            ({"owner": "", "warehouse": self.warehouse.code}, ValueError),
-            ({"owner": None, "warehouse": self.warehouse.code}, ValueError),
+            ({"owner": "", "warehouse": self.warehouse.ginlong_warehouse_code}, ValueError),
+            ({"owner": None, "warehouse": self.warehouse.ginlong_warehouse_code}, ValueError),
             # false 有值，不属于必填空值；无效编码由后续 Odoo 业务匹配拒绝。
-            ({"owner": False, "warehouse": self.warehouse.code}, ValidationError),
-            ({"owner": "   ", "warehouse": self.warehouse.code}, ValueError),
+            ({"owner": False, "warehouse": self.warehouse.ginlong_warehouse_code}, ValidationError),
+            ({"owner": "   ", "warehouse": self.warehouse.ginlong_warehouse_code}, ValueError),
             ({"owner": "OWNER-01", "warehouse": ""}, ValueError),
             ({"owner": "OWNER-01", "warehouse": None}, ValueError),
             ({"owner": "OWNER-01", "warehouse": False}, ValidationError),
@@ -4191,6 +4193,40 @@ class TestGinlongAPI(TransactionCase):
         for payload, expected_error in cases:
             with self.subTest(payload=payload), self.assertRaises(expected_error):
                 services.api09(self.env, payload)
+
+    def test_api09_uses_only_configured_ginlong_warehouse_code(self):
+        """验证 API09 不把 Odoo 内部仓库码当作 Ginlong 仓库码。"""
+        self.assertEqual(self.warehouse.ginlong_warehouse_code, "GINLONG-API-TEST-WH")
+        with self.assertRaises(ValidationError) as raised:
+            services.api09(self.env, {
+                "owner": self.owner.ginlong_owner_code,
+                "warehouse": self.warehouse.code,
+            })
+        self.assertIn(self.warehouse.code, str(raised.exception))
+
+    def test_ginlong_warehouse_code_is_optional_normalized_and_unique(self):
+        """验证 Ginlong 仓库编码可留空、去除空白并对非空值唯一。"""
+        original_code = self.warehouse.ginlong_warehouse_code
+        self.warehouse.write({"ginlong_warehouse_code": "   "})
+        self.assertFalse(self.warehouse.ginlong_warehouse_code)
+        self.warehouse.write({"ginlong_warehouse_code": original_code})
+
+        second_warehouse = self.env["stock.warehouse"].create({
+            "name": "Ginlong duplicate code test warehouse",
+            "code": "GLDUP",
+            "ginlong_warehouse_code": "GINLONG-DUPLICATE-CODE",
+            "company_id": self.env.company.id,
+        })
+        duplicate_warehouse = self.env["stock.warehouse"].create({
+            "name": "Ginlong duplicate code candidate",
+            "code": "GLDC2",
+            "company_id": self.env.company.id,
+        })
+        with self.cr.savepoint(), self.assertRaises(IntegrityError):
+            duplicate_warehouse.write({
+                "ginlong_warehouse_code": second_warehouse.ginlong_warehouse_code,
+            })
+        self.assertFalse(duplicate_warehouse.ginlong_warehouse_code)
 
     def test_api09_route_uses_existing_token_and_api_logger(self):
         """验证 API09 路由复用现有 Token 认证和 API 日志。"""
@@ -4219,7 +4255,7 @@ class TestGinlongAPI(TransactionCase):
         })
         fake_request = SimpleNamespace(
             httprequest=SimpleNamespace(
-                data=json.dumps({"owner": "OWNER-01", "warehouse": self.warehouse.code}).encode(),
+                data=json.dumps({"owner": "OWNER-01", "warehouse": self.warehouse.ginlong_warehouse_code}).encode(),
                 remote_addr="127.0.0.1",
                 path="/api/ginlong/TPL_Stock_Query",
                 headers={"Authorization": "Bearer " + token_value, "Content-Type": "application/json"},
@@ -4246,7 +4282,7 @@ class TestGinlongAPI(TransactionCase):
         )
         self.assertEqual(response_body["returnStatus"], "Y")
         self.assertEqual(response_body["owner"], "OWNER-01")
-        self.assertEqual(response_body["warehouse"], self.warehouse.code)
+        self.assertEqual(response_body["warehouse"], self.warehouse.ginlong_warehouse_code)
         self.assertEqual(response_body["inventoryList"], [
             {"productCode": self.product.ginlong_product_code, "quantity": 23.0},
         ])
@@ -4273,6 +4309,7 @@ class TestGinlongAPI(TransactionCase):
         )
         self.assertNotIn("inventoryList", unknown_warehouse_body)
         self.assertTrue(unknown_warehouse_body["exceptionInfo"].startswith("BUS01: "))
+        self.assertIn("WAREHOUSE-DOES-NOT-EXIST", unknown_warehouse_body["exceptionInfo"])
         self.assertEqual(len(log_model.values), 2)
         self.assertFalse(log_model.values[-1]["success"])
 
@@ -5796,6 +5833,7 @@ class TestGinlongHttpAPI(HttpCase):
             "ginlong_owner_code": "HTTP-OWNER-%s" % suffix,
         })
         cls.http_warehouse = cls.env.ref("stock.warehouse0")
+        cls.http_warehouse.ginlong_warehouse_code = "HTTP-GINLONG-WH-%s" % suffix
         cls.http_project = cls.env["project.project"].create({
             "name": "Ginlong HTTP project %s" % suffix,
             "owner": cls.http_owner.id,
@@ -7936,7 +7974,7 @@ class TestGinlongHttpAPI(HttpCase):
             "ginlong_owner_code": owner_code,
         })
         reference_count = self.env["ginlong.api.idempotency"].search_count([("api_code", "=", "API09")])
-        payload = {"owner": owner_code, "warehouse": self.http_warehouse.code}
+        payload = {"owner": owner_code, "warehouse": self.http_warehouse.ginlong_warehouse_code}
         first = self._post("/api/ginlong/TPL_Stock_Query", payload)
         second = self._post("/api/ginlong/TPL_Stock_Query", payload)
         first_body, second_body = json.loads(first.text), json.loads(second.text)
@@ -7951,7 +7989,7 @@ class TestGinlongHttpAPI(HttpCase):
             {"returnStatus", "exceptionInfo", "operationTime", "owner", "warehouse", "inventoryList"},
         )
         self.assertEqual(first_body["owner"], owner_code)
-        self.assertEqual(first_body["warehouse"], self.http_warehouse.code)
+        self.assertEqual(first_body["warehouse"], self.http_warehouse.ginlong_warehouse_code)
         self.assertEqual(first_body["inventoryList"], [])
         self.assertEqual(second_body["inventoryList"], [])
         self.assertEqual(
@@ -7959,15 +7997,21 @@ class TestGinlongHttpAPI(HttpCase):
             reference_count,
         )
         missing_owner = self._post("/api/ginlong/TPL_Stock_Query", {
-            "owner": owner_code + "-UNKNOWN", "warehouse": self.http_warehouse.code,
+            "owner": owner_code + "-UNKNOWN", "warehouse": self.http_warehouse.ginlong_warehouse_code,
         })
         self.assertEqual(missing_owner.status_code, 200)
-        self.assertEqual(json.loads(missing_owner.text)["inventoryList"], [])
+        missing_owner_body = json.loads(missing_owner.text)
+        self.assertEqual(missing_owner_body["returnStatus"], "Y")
+        self.assertEqual(missing_owner_body["inventoryList"], [])
         missing_warehouse = self._post("/api/ginlong/TPL_Stock_Query", {
             "owner": owner_code, "warehouse": owner_code + "-UNKNOWN-WH",
         })
         self.assertEqual(missing_warehouse.status_code, 200)
-        self.assertFalse(json.loads(missing_warehouse.text).get("inventoryList"))
+        missing_warehouse_body = json.loads(missing_warehouse.text)
+        self.assertEqual(missing_warehouse_body["returnStatus"], "N")
+        self.assertTrue(missing_warehouse_body["exceptionInfo"].startswith("BUS01: "))
+        self.assertIn(owner_code + "-UNKNOWN-WH", missing_warehouse_body["exceptionInfo"])
+        self.assertNotIn("inventoryList", missing_warehouse_body)
 
         orphan_user = self.env["res.users"].with_context(no_reset_password=True).create({
             "name": "Ginlong API09 HTTP user without API User",
@@ -7999,7 +8043,7 @@ class TestGinlongHttpAPI(HttpCase):
             "name": "Ginlong API09 rate owner", "is_company": True,
             "ginlong_owner_code": owner_code,
         })
-        payload = {"owner": owner_code, "warehouse": self.http_warehouse.code}
+        payload = {"owner": owner_code, "warehouse": self.http_warehouse.ginlong_warehouse_code}
         idempotency_count = self.env["ginlong.api.idempotency"].search_count([
             ("api_code", "=", "API09"),
         ])
@@ -8214,7 +8258,7 @@ class TestGinlongHttpAPI(HttpCase):
             api09_idempotency_before = self.env["ginlong.api.idempotency"].sudo().search_count([
                 ("api_code", "=", "API09"),
             ])
-            api09_body = {"owner": owner_code, "warehouse": warehouse.code}
+            api09_body = {"owner": owner_code, "warehouse": warehouse.ginlong_warehouse_code}
             response = self._post_with_rate_reset(
                 "/api/ginlong/TPL_Stock_Query", api09_body,
             )
@@ -8222,7 +8266,7 @@ class TestGinlongHttpAPI(HttpCase):
             self.assertEqual(response.status_code, 200, "CC-TEST-142: API09 入库前 HTTP")
             self.assertEqual(api09_before_inbound["returnStatus"], "Y")
             self.assertEqual(api09_before_inbound["owner"], owner_code)
-            self.assertEqual(api09_before_inbound["warehouse"], warehouse.code)
+            self.assertEqual(api09_before_inbound["warehouse"], warehouse.ginlong_warehouse_code)
             self.assertEqual(api09_before_inbound["inventoryList"], [])
             self.assertEqual(self.env["ginlong.api.idempotency"].sudo().search_count([
                 ("api_code", "=", "API09"),
@@ -8369,7 +8413,7 @@ class TestGinlongHttpAPI(HttpCase):
             self.assertEqual(response.status_code, 200, "CC-TEST-147: API09 HTTP")
             self.assertEqual(api09_response["returnStatus"], "Y")
             self.assertEqual(api09_response["owner"], owner_code)
-            self.assertEqual(api09_response["warehouse"], warehouse.code)
+            self.assertEqual(api09_response["warehouse"], warehouse.ginlong_warehouse_code)
             self.assertEqual(api09_response["inventoryList"], [{
                 "productCode": product_code, "quantity": 2.0,
             }])
