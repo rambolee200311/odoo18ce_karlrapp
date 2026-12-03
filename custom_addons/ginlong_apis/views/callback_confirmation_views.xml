@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- 通用一次性确认窗口只展示业务对象和历史结果，不向业务用户展示 JSON。 -->
+    <record id="view_ginlong_callback_confirmation_form" model="ir.ui.view">
+        <field name="name">ginlong.api.callback.confirmation.form</field>
+        <field name="model">ginlong.api.callback.confirmation</field>
+        <field name="arch" type="xml">
+            <form string="确认 Ginlong 回传">
+                <sheet>
+                    <group>
+                        <field name="api_code"/>
+                        <field name="event_summary" readonly="1"/>
+                        <field name="history_summary" readonly="1"/>
+                    </group>
+                    <group invisible="not multi_event">
+                        <field name="scope" widget="radio"/>
+                    </group>
+                    <div class="alert alert-warning" role="alert" invisible="not has_succeeded">
+                        <span invisible="multi_event">本次内容已有成功记录。点击“确定重复回传”会实际重发，接收方可能重复处理。</span>
+                        <span invisible="not multi_event">所选业务事件中含有成功项。默认只回传未成功项；选择“回传全部”会再次发送成功项。</span>
+                    </div>
+                    <div class="alert alert-warning" role="alert" invisible="not has_unknown">
+                        上次请求结果未知；接收方可能已经处理。确认后会实际重新发送。
+                    </div>
+                    <field name="source_record" invisible="1"/>
+                    <field name="event_snapshots" invisible="1"/>
+                    <field name="confirmation_token" invisible="1"/>
+                    <field name="multi_event" invisible="1"/>
+                    <field name="has_succeeded" invisible="1"/>
+                    <field name="has_unknown" invisible="1"/>
+                    <field name="consumed" invisible="1"/>
+                </sheet>
+                <footer>
+                    <button name="action_confirm" type="object" string="确定重复回传" class="oe_highlight"/>
+                    <button name="action_cancel" type="object" string="不重复回传" class="btn-secondary"/>
+                </footer>
+            </form>
+        </field>
+    </record>
+</odoo>

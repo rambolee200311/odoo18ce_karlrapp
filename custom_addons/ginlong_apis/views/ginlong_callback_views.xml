@@ -1,0 +1,157 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- 收货确认与 API02 合并为标准表头上的单一业务按钮。 -->
+    <record id="view_inbound_order_form_ginlong_callbacks" model="ir.ui.view">
+        <field name="name">inbound.order.form.ginlong.callbacks</field>
+        <field name="model">world.depot.inbound.order</field>
+        <field name="inherit_id" ref="worlddepot.view_inbound_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//header/button[@name='action_mark_arrived']" position="replace">
+                <button name="action_ginlong_api02" type="object"
+                        string="收货确认并回传锦浪" class="btn-primary"
+                        invisible="state == 'cancel'"/>
+            </xpath>
+            <xpath expr="//notebook" position="inside">
+                <page string="Ginlong 回传数据" name="ginlong_callback_data">
+                    <group>
+                        <group string="API02 收货确认">
+                            <field name="reference" readonly="1"/>
+                            <field name="ginlong_owner_id" readonly="1"/>
+                            <field name="state" readonly="1"/>
+                            <field name="status" readonly="1"/>
+                            <div class="text-muted">点击订单表头“收货确认并回传锦浪”后，系统先记录收货确认，再发送 receiptConfirmed=Y；已取消订单不可执行。</div>
+                            <field name="ginlong_api02_last_success" readonly="1" string="最近回传成功"/>
+                            <field name="ginlong_api02_last_time" readonly="1" string="最近回传时间"/>
+                            <field name="ginlong_api02_last_error" readonly="1" string="最近错误"/>
+                        </group>
+                        <group string="API04 入库完成">
+                            <button name="action_ginlong_api04" type="object" string="回传锦浪：入库完成" class="oe_highlight"/>
+                            <div class="text-muted">自动扫描当前订单关联的 Done/Incoming Picking；成功项进入重复回传确认，明确失败可重试，结果未知需确认风险，处理中不重复发送。</div>
+                            <div class="text-muted">操作人来自 Picking 实际确认人，时间来自 date_done；产品、SN、数量和托盘来自实际 move line。</div>
+                            <div class="text-muted">Action：CREATE；订单中的客户预报不作为入库实绩来源。</div>
+                            <field name="ginlong_api04_last_success" readonly="1" string="最近回传成功"/>
+                            <field name="ginlong_api04_last_time" readonly="1" string="最近回传时间"/>
+                            <field name="ginlong_api04_last_error" readonly="1" string="最近错误"/>
+                        </group>
+                    </group>
+                    <field name="ginlong_stock_picking_ids">
+                        <list create="false" delete="false">
+                            <field name="name"/>
+                            <field name="picking_type_id"/>
+                            <field name="state"/>
+                            <field name="date_done"/>
+                            <field name="ginlong_actual_inbound_operator_id"/>
+                        </list>
+                    </field>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- 出库 Order 的 API06/API08 回传入口放在专用 Notebook 页。 -->
+    <record id="view_outbound_order_form_ginlong_callbacks" model="ir.ui.view">
+        <field name="name">outbound.order.form.ginlong.callbacks</field>
+        <field name="model">world.depot.outbound.order</field>
+        <field name="inherit_id" ref="worlddepot.view_outbound_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page string="Ginlong 回传数据" name="ginlong_callback_data">
+                    <group>
+                        <group string="API06 备货完成">
+                            <button name="action_ginlong_api06" type="object" string="回传锦浪：备货完成" class="oe_highlight"/>
+                            <field name="reference" readonly="1"/>
+                            <field name="ginlong_owner_id" readonly="1"/>
+                            <field name="state" readonly="1"/>
+                            <field name="status" readonly="1"/>
+                            <field name="picking_PICK" readonly="1"/>
+                            <field name="picking_PICK_date" readonly="1"/>
+                            <field name="ginlong_pallet_qty_auto" readonly="1"/>
+                            <field name="ginlong_pallet_qty_manual_enabled"/>
+                            <field name="ginlong_pallet_qty_manual" invisible="not ginlong_pallet_qty_manual_enabled"/>
+                            <field name="ginlong_pallet_qty" readonly="1"/>
+                            <field name="ginlong_total_net_weight" readonly="1"/>
+                            <field name="ginlong_gross_weight_manual_enabled"/>
+                            <field name="ginlong_gross_weight_manual" invisible="not ginlong_gross_weight_manual_enabled"/>
+                            <field name="ginlong_total_weight" readonly="1"/>
+                            <div class="text-muted">托盘默认按实际备货行的 package_id 去重；重量按产品档案重量乘实际数量，毛重默认等于净重。可启用手工值覆盖。</div>
+                            <div class="text-muted">自动读取当前出库订单通过 outbound_order_id 关联的 Done/outgoing Picking；一步出库无需手工选择作业单。</div>
+                            <div class="text-muted">Action：CREATE；操作人员自动取关联 Picking 的负责人，操作时间自动取已完成 Picking 的 Effective Date，无需逐行补录。</div>
+                        </group>
+                        <group string="API08 发货完成">
+                            <button name="action_ginlong_api08" type="object" string="确认离仓并回传锦浪：发货完成" class="oe_highlight"/>
+                            <field name="state" readonly="1"/>
+                            <field name="status" readonly="1"/>
+                            <div class="text-muted">一步出库：关联的 outgoing Picking 为 Done 后，点击按钮将订单状态改为 Outbound 并回传；不创建第二张 Picking、不重复录入发货明细，也不产生额外库存移动。V3.2 Payload 仅含订单号、Action 和 shipmentConfirmed。</div>
+                        </group>
+                    </group>
+                    <field name="ginlong_stock_picking_ids">
+                        <list editable="bottom" open_form_view="1" create="false" delete="false">
+                            <field name="name"/>
+                            <field name="state"/>
+                            <field name="date_done"/>
+                        </list>
+                    </field>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- API06 从 Picking 读取负责人和 Effective Date，不要求用户逐行补录。 -->
+    <record id="view_stock_picking_form_ginlong_callbacks" model="ir.ui.view">
+        <field name="name">stock.picking.form.ginlong.callbacks</field>
+        <field name="model">stock.picking</field>
+        <field name="inherit_id" ref="stock.view_picking_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page string="Ginlong 回传数据" name="ginlong_callback_data"
+                      invisible="not inbound_order_id and not outbound_order_id">
+                    <field name="inbound_order_id" invisible="1"/>
+                    <field name="outbound_order_id" invisible="1"/>
+                    <div class="text-muted">
+                        API06 操作人取 Picking 负责人；操作时间取 Picking 的 Effective Date。API04 使用 Picking 实际确认人和 date_done。
+                    </div>
+                    <field name="move_line_ids" create="false" delete="false">
+                        <list editable="bottom" create="false" delete="false">
+                            <field name="product_id" readonly="1"/>
+                            <field name="lot_id" readonly="1"/>
+                            <field name="quantity" readonly="1"/>
+                            <field name="package_id" readonly="1"/>
+                            <field name="result_package_id" readonly="1"/>
+                        </list>
+                    </field>
+                </page>
+            </xpath>
+        </field>
+    </record>
+
+    <!-- API10 的订单回传入口放在 Ginlong 专用 Notebook，并读取 WorldDepot 实盘结果。 -->
+    <record id="view_world_depot_stocktake_order_form_ginlong_callback" model="ir.ui.view">
+        <field name="name">world.depot.stocktake.order.form.ginlong.callback</field>
+        <field name="model">world.depot.stocktake.order</field>
+        <field name="inherit_id" ref="worlddepot.view_world_depot_stocktake_order_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//notebook" position="inside">
+                <page string="Ginlong 回传数据" name="ginlong_callback_data">
+                    <group>
+                        <button name="action_ginlong_api10" type="object" string="回传锦浪：盘点完成" class="oe_highlight"/>
+                        <field name="ginlong_api10_action"/>
+                        <div class="text-muted">Action 匹配忽略大小写；Del 仅发送本页已选择的实盘结果。</div>
+                    </group>
+                    <field name="result_ids" create="false" delete="false">
+                        <list editable="bottom" create="false" delete="false">
+                            <field name="ginlong_callback_selected"/>
+                            <field name="product_code" readonly="1"/>
+                            <field name="product_name" readonly="1"/>
+                            <field name="serial_number" readonly="1"/>
+                            <field name="quantity" readonly="1"/>
+                            <field name="pallet_code" readonly="1"/>
+                            <field name="operator_id" readonly="1"/>
+                            <field name="ginlong_operator_code"/>
+                            <field name="operation_time" readonly="1"/>
+                        </list>
+                    </field>
+                </page>
+            </xpath>
+        </field>
+    </record>
+</odoo>

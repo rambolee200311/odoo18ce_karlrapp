@@ -1,0 +1,9 @@
+# Ginlong APIs 直接使用 requests 发送回调 HTTP 请求。
+# 版本条件与仓库根目录 Odoo requirements.txt 保持一致。
+requests==2.25.1 ; python_version < '3.11'
+requests==2.31.0 ; python_version >= '3.11'
+
+# API User Token 认证复用 WorldDepot 的 passlib/bcrypt Secret 校验实现。
+# 与 mymodules/worlddepot/requirements.txt 保持同一版本，部署 Ginlong APIs 时一并安装。
+passlib==1.7.4
+bcrypt==4.0.1

@@ -1,0 +1,2 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_column_filter_field_info_administrator,column.filter.field.info administrator,model_column_filter_field_info,base.group_system,1,1,1,1

@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <!-- 将锦浪仓库编码放在 Odoo 原生仓库编码旁，避免修改 Odoo 的内部 code。 -->
+    <record id="view_warehouse_form_ginlong_code" model="ir.ui.view">
+        <field name="name">stock.warehouse.form.ginlong.code</field>
+        <field name="model">stock.warehouse</field>
+        <field name="inherit_id" ref="stock.view_warehouse"/>
+        <field name="arch" type="xml">
+            <xpath expr="//field[@name='code']" position="after">
+                <field name="ginlong_warehouse_code" groups="stock.group_stock_manager"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>
