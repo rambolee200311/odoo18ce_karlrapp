@@ -1,0 +1,18 @@
+{
+  "schema_version": "1",
+  "errors": {
+    "AUTH01": {"category": "authentication", "message": "Authentication failed.", "http_status": 401},
+    "AUTH02": {"category": "authorization", "message": "The API identity is not authorized for this endpoint or scope.", "http_status": 403},
+    "REQ01": {"category": "validation", "message": "Required fields are invalid: {fields}", "http_status": 400},
+    "TYP01": {"category": "validation", "message": "Field types are invalid: {fields}", "http_status": 400},
+    "IDM01": {"category": "idempotency", "message": "The request is already being processed or has already been applied.", "http_status": 409},
+    "IDM02": {"category": "idempotency", "message": "The remote result is unknown; manual reconciliation is required.", "http_status": 409},
+    "IDM03": {"category": "idempotency", "message": "The payload changed for an existing stable event.", "http_status": 409},
+    "RATE01": {"category": "rate_limit", "message": "The request rate limit has been exceeded.", "http_status": 429},
+    "RATE02": {"category": "internal", "message": "The rate limit service is unavailable.", "http_status": 500},
+    "RATE03": {"category": "configuration", "message": "The rate limit configuration is invalid.", "http_status": 500},
+    "BUS01": {"category": "business", "message": "The business operation was rejected.", "http_status": 400},
+    "SYS01": {"category": "internal", "message": "The service could not complete the request.", "http_status": 500},
+    "CFG01": {"category": "configuration", "message": "A required API configuration is invalid.", "http_status": 500}
+  }
+}

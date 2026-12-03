@@ -1,0 +1,260 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_api_core_user_tree" model="ir.ui.view">
+        <field name="name">wd.api.core.api.user.tree</field>
+        <field name="model">wd.api.core.api.user</field>
+        <field name="arch" type="xml">
+            <list string="API Users">
+                <field name="name"/>
+                <field name="api_key"/>
+                <field name="execution_user_id"/>
+                <field name="active"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_api_core_user_form" model="ir.ui.view">
+        <field name="name">wd.api.core.api.user.form</field>
+        <field name="model">wd.api.core.api.user</field>
+        <field name="arch" type="xml">
+            <form string="API User">
+                <header>
+                    <button name="action_generate_credentials" type="object" string="生成/轮换凭据" class="oe_highlight"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><label for="name"/><h1><field name="name"/></h1></div>
+                    <group>
+                        <field name="active"/>
+                        <field name="execution_user_id" required="1"/>
+                        <field name="api_key" readonly="1"/>
+                        <field name="secret_digest" invisible="1"/>
+                    </group>
+                    <notebook>
+                        <page string="Endpoint 授权"><field name="endpoint_ids" widget="many2many_tags"/></page>
+                        <page string="授权范围"><field name="scope_ids" widget="many2many_tags"/></page>
+                        <page string="Token 记录">
+                            <field name="token_ids" readonly="1">
+                                <list create="0" edit="0" delete="0">
+                                    <field name="issued_at"/>
+                                    <field name="expires_at"/>
+                                    <field name="revoked_at"/>
+                                    <button name="action_revoke" type="object" string="撤销" invisible="revoked_at"/>
+                                </list>
+                            </field>
+                        </page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_api_core_endpoint_tree" model="ir.ui.view">
+        <field name="name">wd.api.core.endpoint.tree</field>
+        <field name="model">wd.api.core.endpoint</field>
+        <field name="arch" type="xml">
+            <list string="Endpoint Registry" create="0" delete="0">
+                <field name="code" readonly="1"/><field name="name" readonly="1"/><field name="direction" readonly="1"/>
+                <field name="http_method" readonly="1"/><field name="route_path" readonly="1"/><field name="requires_scope" readonly="1"/><field name="active"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_api_core_endpoint_form" model="ir.ui.view">
+        <field name="name">wd.api.core.endpoint.form</field>
+        <field name="model">wd.api.core.endpoint</field>
+        <field name="arch" type="xml">
+            <form string="Endpoint" create="0" delete="0">
+                <sheet><group>
+                    <field name="code" readonly="1"/><field name="name" readonly="1"/><field name="active"/>
+                    <field name="direction" readonly="1"/><field name="http_method" readonly="1"/><field name="route_path" readonly="1"/>
+                    <field name="requires_scope" readonly="1"/><field name="scope_type" invisible="not requires_scope" readonly="1"/>
+                    <field name="protocol_available" readonly="1"/><field name="config_fingerprint" readonly="1"/>
+                    <field name="api_user_ids" widget="many2many_tags"/>
+                </group></sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_api_core_scope_tree" model="ir.ui.view">
+        <field name="name">wd.api.core.scope.tree</field>
+        <field name="model">wd.api.core.scope</field>
+        <field name="arch" type="xml">
+            <list string="Authorization Scopes"><field name="scope_type"/><field name="scope_key"/><field name="name"/><field name="active"/></list>
+        </field>
+    </record>
+    <record id="view_api_core_scope_form" model="ir.ui.view">
+        <field name="name">wd.api.core.scope.form</field>
+        <field name="model">wd.api.core.scope</field>
+        <field name="arch" type="xml">
+            <form string="Authorization Scope"><sheet><group><field name="scope_type"/><field name="scope_key"/><field name="name"/><field name="active"/></group></sheet></form>
+        </field>
+    </record>
+
+    <record id="view_api_core_event_type_tree" model="ir.ui.view">
+        <field name="name">wd.api.core.event.type.tree</field>
+        <field name="model">wd.api.core.event.type</field>
+        <field name="arch" type="xml">
+            <list string="Event Type Registry" create="0" delete="0"><field name="event_code" readonly="1"/><field name="schema_version" readonly="1"/><field name="name" readonly="1"/><field name="active"/></list>
+        </field>
+    </record>
+    <record id="view_api_core_event_type_form" model="ir.ui.view">
+        <field name="name">wd.api.core.event.type.form</field>
+        <field name="model">wd.api.core.event.type</field>
+        <field name="arch" type="xml">
+            <form string="Event Type" create="0" delete="0"><sheet><group><field name="event_code" readonly="1"/><field name="schema_version" readonly="1"/><field name="name" readonly="1"/><field name="active"/><field name="description" readonly="1"/><field name="protocol_available" readonly="1"/><field name="config_fingerprint" readonly="1"/></group></sheet></form>
+        </field>
+    </record>
+
+    <record id="view_api_core_credential_wizard_form" model="ir.ui.view">
+        <field name="name">wd.api.core.credential.wizard.form</field>
+        <field name="model">wd.api.core.credential.wizard</field>
+        <field name="arch" type="xml">
+            <form string="新 API 凭据">
+                <div class="alert alert-warning" role="alert">Secret 只在本窗口显示。请立即复制保存；关闭后将清除，遗失后需重新轮换。</div>
+                <group><field name="api_user_id"/><field name="api_key"/><field name="api_secret"/></group>
+                <footer><button name="action_close" type="object" string="已复制并关闭" class="oe_highlight"/><button special="cancel" string="关闭"/></footer>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_api_core_log_search" model="ir.ui.view">
+        <field name="name">wd.api.core.api.log.search</field>
+        <field name="model">wd.api.core.api.log</field>
+        <field name="arch" type="xml">
+            <search string="API Log">
+                <field name="request_id"/><field name="endpoint_code"/><field name="business_key"/>
+                <field name="api_user_id"/><field name="execution_user_id"/><field name="error_code"/>
+                <filter name="inbound" string="入站" domain="[('direction','=','inbound')]"/>
+                <filter name="outbound" string="出站" domain="[('direction','=','outbound')]"/>
+                <filter name="failed" string="失败" domain="[('result','=','error')]"/>
+                <filter name="unknown" string="结果未知" domain="[('result','=','unknown')]"/>
+                <group expand="0" string="分组">
+                    <filter name="group_endpoint" string="Endpoint" context="{'group_by':'endpoint_code'}"/>
+                    <filter name="group_result" string="结果" context="{'group_by':'result'}"/>
+                    <filter name="group_date" string="日期" context="{'group_by':'occurred_at:day'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="view_api_core_log_tree" model="ir.ui.view">
+        <field name="name">wd.api.core.api.log.list</field>
+        <field name="model">wd.api.core.api.log</field>
+        <field name="arch" type="xml">
+            <list string="API Log" create="0" edit="0" delete="0">
+                <field name="occurred_at"/><field name="direction"/><field name="endpoint_code"/>
+                <field name="business_key"/><field name="action"/><field name="api_user_id"/><field name="execution_user_id"/>
+                <field name="result"/><field name="http_status"/><field name="error_code"/>
+                <field name="duration_ms"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_api_core_log_form" model="ir.ui.view">
+        <field name="name">wd.api.core.api.log.form</field>
+        <field name="model">wd.api.core.api.log</field>
+        <field name="arch" type="xml">
+            <form string="API Log" create="0" edit="0" delete="0">
+                <sheet>
+                    <group>
+                        <group><field name="occurred_at"/><field name="request_id"/><field name="direction"/><field name="result"/></group>
+                        <group><field name="endpoint_code"/><field name="event_code"/><field name="action"/><field name="api_user_id"/><field name="execution_user_id"/></group>
+                        <group><field name="request_path"/><field name="http_method"/><field name="http_status"/><field name="duration_ms"/><field name="source_ip"/></group>
+                        <group><field name="business_key"/><field name="business_model"/><field name="business_record_id"/><field name="error_code"/></group>
+                        <group string="错误"><field name="error_message"/><field name="error_details"/></group>
+                    </group>
+                    <notebook>
+                        <page string="Request Payload"><field name="request_payload" nolabel="1"/></page>
+                        <page string="Response Payload"><field name="response_payload" nolabel="1"/></page>
+                    </notebook>
+                </sheet>
+            </form>
+        </field>
+    </record>
+
+    <record id="view_api_core_idempotency_search" model="ir.ui.view">
+        <field name="name">wd.api.core.idempotency.record.search</field>
+        <field name="model">wd.api.core.idempotency.record</field>
+        <field name="arch" type="xml">
+            <search string="Idempotency">
+                <field name="endpoint_code"/><field name="business_key"/><field name="idempotency_key"/>
+                <field name="state"/><field name="api_user_id"/>
+                <filter name="unknown" string="UNKNOWN" domain="[('state','=','unknown')]"/>
+                <filter name="processing" string="处理中" domain="[('state','=','processing')]"/>
+                <group expand="0" string="分组">
+                    <filter name="group_endpoint" string="Endpoint" context="{'group_by':'endpoint_code'}"/>
+                    <filter name="group_state" string="状态" context="{'group_by':'state'}"/>
+                    <filter name="group_direction" string="方向" context="{'group_by':'direction'}"/>
+                </group>
+            </search>
+        </field>
+    </record>
+    <record id="view_api_core_idempotency_tree" model="ir.ui.view">
+        <field name="name">wd.api.core.idempotency.record.list</field>
+        <field name="model">wd.api.core.idempotency.record</field>
+        <field name="arch" type="xml">
+            <list string="Idempotency" create="0" edit="0" delete="0">
+                <field name="write_date"/><field name="direction"/><field name="endpoint_code"/>
+                <field name="business_key"/><field name="api_user_id"/><field name="execution_user_id"/>
+                <field name="state"/><field name="attempt_count"/><field name="error_code"/>
+                <field name="started_at"/><field name="completed_at"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_api_core_idempotency_form" model="ir.ui.view">
+        <field name="name">wd.api.core.idempotency.record.form</field>
+        <field name="model">wd.api.core.idempotency.record</field>
+        <field name="arch" type="xml">
+            <form string="Idempotency" create="0" edit="0" delete="0">
+                <sheet><group>
+                    <group><field name="endpoint_code"/><field name="direction"/><field name="business_key"/><field name="action"/></group>
+                    <group><field name="api_user_id"/><field name="execution_user_id"/><field name="state"/><field name="attempt_count"/></group>
+                    <group><field name="request_fingerprint"/><field name="started_at"/><field name="completed_at"/></group>
+                    <group string="错误"><field name="error_code"/><field name="error_message"/><field name="error_details"/></group>
+                    <group string="人工核对"><field name="resolution"/><field name="resolved_by_id"/><field name="resolved_at"/><field name="resolution_note"/></group>
+                    <notebook>
+                        <page string="Request Snapshot"><field name="request_snapshot" nolabel="1"/></page>
+                        <page string="Result"><field name="response_json" nolabel="1"/></page>
+                    </notebook>
+                </group></sheet>
+            </form>
+        </field>
+    </record>
+    <record id="view_api_core_rate_counter_tree" model="ir.ui.view">
+        <field name="name">wd.api.core.rate.counter.list</field>
+        <field name="model">wd.api.core.rate.counter</field>
+        <field name="arch" type="xml">
+            <list string="Rate Limit Counters" create="0" edit="0" delete="0">
+                <field name="window_start"/><field name="api_user_id"/><field name="endpoint_code"/><field name="request_count"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_api_core_rate_counter_search" model="ir.ui.view">
+        <field name="name">wd.api.core.rate.counter.search</field>
+        <field name="model">wd.api.core.rate.counter</field>
+        <field name="arch" type="xml">
+            <search string="Rate Limit Counters"><field name="api_user_id"/><field name="endpoint_code"/><field name="window_start"/></search>
+        </field>
+    </record>
+
+    <record id="action_api_core_users" model="ir.actions.act_window">
+        <field name="name">API Users</field><field name="res_model">wd.api.core.api.user</field><field name="view_mode">list,form</field>
+    </record>
+    <record id="action_api_core_endpoints" model="ir.actions.act_window">
+        <field name="name">Endpoints</field><field name="res_model">wd.api.core.endpoint</field><field name="view_mode">list,form</field>
+    </record>
+    <record id="action_api_core_scopes" model="ir.actions.act_window">
+        <field name="name">授权范围</field><field name="res_model">wd.api.core.scope</field><field name="view_mode">list,form</field>
+    </record>
+    <record id="action_api_core_event_types" model="ir.actions.act_window">
+        <field name="name">Event Types</field><field name="res_model">wd.api.core.event.type</field><field name="view_mode">list,form</field>
+    </record>
+    <record id="action_api_core_logs" model="ir.actions.act_window">
+        <field name="name">API Log</field><field name="res_model">wd.api.core.api.log</field><field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_api_core_log_search"/>
+    </record>
+    <record id="action_api_core_idempotency" model="ir.actions.act_window">
+        <field name="name">Idempotency</field><field name="res_model">wd.api.core.idempotency.record</field><field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_api_core_idempotency_search"/>
+    </record>
+    <record id="action_api_core_rate_counters" model="ir.actions.act_window">
+        <field name="name">Rate Limit Counters</field><field name="res_model">wd.api.core.rate.counter</field><field name="view_mode">list</field>
+        <field name="search_view_id" ref="view_api_core_rate_counter_search"/>
+    </record>
+</odoo>

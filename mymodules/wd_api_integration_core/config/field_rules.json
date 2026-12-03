@@ -1,0 +1,26 @@
+{
+  "schema_version": "1",
+  "endpoints": {
+    "CORE_TOKEN": {
+      "request": {
+        "type": "object",
+        "properties": {
+          "api_key": {"type": "string", "required": true},
+          "api_secret": {"type": "string", "required": true}
+        }
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "access_token": {"type": "string", "required": true},
+          "token_type": {"type": "string", "required": true},
+          "expires_at": {"type": "string", "required": true}
+        }
+      }
+    },
+    "WEBHOOK_DELIVERY": {
+      "request": {"type": "object", "properties": {}},
+      "response": {"type": "object", "properties": {}}
+    }
+  }
+}

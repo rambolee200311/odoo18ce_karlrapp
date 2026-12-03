@@ -1,0 +1,132 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_api_core_webhook_subscription_search" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.subscription.search</field>
+        <field name="model">wd.api.core.webhook.subscription</field>
+        <field name="arch" type="xml">
+            <search string="Webhook Subscriptions">
+                <field name="name"/><field name="event_type_id"/><field name="endpoint_id"/><field name="api_user_id"/>
+                <filter name="active" string="启用" domain="[('active','=',True)]"/>
+                <filter name="manual" string="Manual" domain="[('mode','=','manual')]"/>
+                <filter name="automatic" string="Automatic" domain="[('mode','=','automatic')]"/>
+            </search>
+        </field>
+    </record>
+    <record id="view_api_core_webhook_subscription_list" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.subscription.list</field>
+        <field name="model">wd.api.core.webhook.subscription</field>
+        <field name="arch" type="xml">
+            <list string="Webhook Subscriptions">
+                <field name="active"/><field name="name"/><field name="event_type_id"/><field name="endpoint_id"/>
+                <field name="api_user_id"/><field name="mode"/><field name="target_url"/><field name="timeout_seconds"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_api_core_webhook_subscription_form" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.subscription.form</field>
+        <field name="model">wd.api.core.webhook.subscription</field>
+        <field name="arch" type="xml">
+            <form string="Webhook Subscription">
+                <sheet>
+                    <group>
+                        <group><field name="active"/><field name="name"/><field name="event_type_id"/><field name="mode"/></group>
+                        <group><field name="endpoint_id" domain="[('direction','=','outbound')]"/><field name="api_user_id"/><field name="scope_ids" widget="many2many_tags"/></group>
+                    </group>
+                    <group string="HTTP Target">
+                        <field name="target_url"/><field name="timeout_seconds"/>
+                        <field name="credential_parameter"/><field name="auth_header_name"/><field name="auth_prefix"/>
+                    </group>
+                    <field name="subscription_key" readonly="1"/>
+                </sheet>
+            </form>
+        </field>
+    </record>
+    <record id="action_api_core_webhook_subscriptions" model="ir.actions.act_window">
+        <field name="name">Webhook Subscriptions</field><field name="res_model">wd.api.core.webhook.subscription</field>
+        <field name="view_mode">list,form</field><field name="search_view_id" ref="view_api_core_webhook_subscription_search"/>
+    </record>
+
+    <record id="view_api_core_webhook_event_search" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.event.search</field><field name="model">wd.api.core.webhook.event</field>
+        <field name="arch" type="xml"><search string="Webhook Events">
+            <field name="event_code"/><field name="event_key"/><field name="business_key"/><field name="business_model"/>
+            <filter name="today" string="Today" domain="[('occurred_at','&gt;=',context_today())]"/>
+            <group expand="0" string="Group By"><filter name="group_event" string="Event Type" context="{'group_by':'event_code'}"/></group>
+        </search></field>
+    </record>
+    <record id="view_api_core_webhook_event_list" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.event.list</field><field name="model">wd.api.core.webhook.event</field>
+        <field name="arch" type="xml"><list string="Webhook Events" create="0" edit="0" delete="0">
+            <field name="occurred_at"/><field name="event_code"/><field name="schema_version"/><field name="event_key"/>
+            <field name="business_key"/><field name="business_model"/><field name="business_record_id"/><field name="published_by_id"/>
+        </list></field>
+    </record>
+    <record id="view_api_core_webhook_event_form" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.event.form</field><field name="model">wd.api.core.webhook.event</field>
+        <field name="arch" type="xml"><form string="Webhook Event" create="0" edit="0" delete="0"><sheet>
+            <group><field name="occurred_at"/><field name="event_type_id"/><field name="event_code"/><field name="schema_version"/><field name="event_key"/>
+                <field name="business_key"/><field name="business_model"/><field name="business_record_id"/><field name="scope_ids" widget="many2many_tags"/><field name="published_by_id"/></group>
+            <notebook><page string="Payload Snapshot"><field name="payload_snapshot" nolabel="1"/></page><page string="Deliveries"><field name="delivery_ids"/></page></notebook>
+        </sheet></form></field>
+    </record>
+    <record id="action_api_core_webhook_events" model="ir.actions.act_window">
+        <field name="name">Webhook Events</field><field name="res_model">wd.api.core.webhook.event</field><field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_api_core_webhook_event_search"/>
+    </record>
+
+    <record id="view_api_core_webhook_delivery_search" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.delivery.search</field><field name="model">wd.api.core.webhook.delivery</field>
+        <field name="arch" type="xml"><search string="Webhook Deliveries">
+            <field name="event_code"/><field name="business_key"/><field name="endpoint_code"/><field name="api_user_id"/>
+            <filter name="pending" string="Pending" domain="[('state','=','pending')]"/><filter name="failed" string="Failed" domain="[('state','=','failed')]"/>
+            <filter name="unknown" string="UNKNOWN" domain="[('state','=','unknown')]"/>
+            <group expand="0" string="Group By"><filter name="group_state" string="State" context="{'group_by':'state'}"/><filter name="group_event" string="Event" context="{'group_by':'event_code'}"/></group>
+        </search></field>
+    </record>
+    <record id="view_api_core_webhook_delivery_list" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.delivery.list</field><field name="model">wd.api.core.webhook.delivery</field>
+        <field name="arch" type="xml"><list string="Webhook Deliveries" create="0" edit="0" delete="0">
+            <field name="create_date"/><field name="event_code"/><field name="business_key"/><field name="endpoint_code"/>
+            <field name="api_user_id"/><field name="mode"/><field name="state"/><field name="attempt_count"/><field name="last_http_status"/><field name="completed_at"/>
+        </list></field>
+    </record>
+    <record id="view_api_core_webhook_delivery_form" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.delivery.form</field><field name="model">wd.api.core.webhook.delivery</field>
+        <field name="arch" type="xml"><form string="Webhook Delivery" create="0" edit="0" delete="0">
+            <header>
+                <button name="action_send" type="object" string="Send / Retry" class="oe_highlight" invisible="state not in ['pending','failed','blocked']"/>
+                <button name="action_open_unknown_resolution" type="object" string="Reconcile UNKNOWN" class="oe_highlight" invisible="state != 'unknown'"/>
+                <field name="state" widget="statusbar" statusbar_visible="pending,processing,succeeded,failed,unknown,blocked"/>
+            </header><sheet>
+                <group><group><field name="event_id"/><field name="event_code"/><field name="event_key"/><field name="business_key"/><field name="business_model"/><field name="business_record_id"/></group>
+                    <group><field name="endpoint_code"/><field name="api_user_id"/><field name="execution_user_id"/><field name="mode"/><field name="attempt_count"/><field name="started_at"/><field name="completed_at"/><field name="last_http_status"/></group></group>
+                <group string="Result"><field name="error_code"/><field name="error_message"/><field name="error_details"/><field name="resolution"/><field name="resolved_by_id"/><field name="resolved_at"/><field name="resolution_note"/></group>
+                <notebook><page string="Fixed Payload"><field name="payload_snapshot" nolabel="1"/></page><page string="Last Response"><field name="response_payload" nolabel="1"/></page><page string="Target Snapshot"><group><field name="target_url"/><field name="timeout_seconds"/><field name="payload_fingerprint"/><field name="idempotency_record_id"/></group></page></notebook>
+            </sheet>
+        </form></field>
+    </record>
+    <record id="action_api_core_webhook_deliveries" model="ir.actions.act_window">
+        <field name="name">Webhook Deliveries</field><field name="res_model">wd.api.core.webhook.delivery</field><field name="view_mode">list,form</field>
+        <field name="search_view_id" ref="view_api_core_webhook_delivery_search"/>
+    </record>
+
+    <record id="view_api_core_webhook_unknown_wizard_form" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.unknown.wizard.form</field><field name="model">wd.api.core.webhook.unknown.wizard</field>
+        <field name="arch" type="xml"><form string="核对 UNKNOWN Webhook"><group><field name="delivery_id"/><field name="event_code"/><field name="business_key"/><field name="decision"/><field name="note"/></group>
+            <footer><button name="action_resolve" type="object" string="保存核对决定" class="oe_highlight"/><button special="cancel" string="取消"/></footer></form></field>
+    </record>
+
+    <record id="view_api_core_webhook_dashboard_form" model="ir.ui.view">
+        <field name="name">wd.api.core.webhook.dashboard.form</field><field name="model">wd.api.core.webhook.dashboard</field>
+        <field name="arch" type="xml"><form string="Webhook Dashboard" create="0" edit="0"><sheet>
+            <div class="oe_title"><h1>Webhook Outbox 状态</h1></div>
+            <group><group><field name="pending_count"/><field name="processing_count"/><field name="succeeded_count"/></group>
+                <group><field name="failed_count"/><field name="unknown_count"/><field name="blocked_count"/></group></group>
+            <div class="text-muted">此页面仅提供当前 Delivery 状态计数；请从菜单打开投递列表查看详细记录。</div>
+        </sheet></form></field>
+    </record>
+    <record id="action_api_core_webhook_dashboard" model="ir.actions.server">
+        <field name="name">Webhook Dashboard</field><field name="model_id" ref="model_wd_api_core_webhook_dashboard"/>
+        <field name="state">code</field><field name="code">action = env['wd.api.core.webhook.dashboard'].action_open_dashboard()</field>
+    </record>
+</odoo>

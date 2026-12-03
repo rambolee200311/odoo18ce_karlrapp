@@ -1,0 +1,23 @@
+{
+    "name": "WD API Integration Core",
+    "summary": "独立 API Core、Webhook Outbox 与投递管理",
+    "version": "18.0.1.0.12",
+    "category": "Technical",
+    "license": "LGPL-3",
+    "depends": ["base", "web"],
+    "data": [
+        "security/api_security.xml",
+        "security/webhook_security.xml",
+        "security/ir.model.access.csv",
+        "views/api_core_views.xml",
+        "views/res_config_settings_views.xml",
+        "views/api_webhook_views.xml",
+        "views/api_core_menus.xml",
+        "data/idempotency_cron.xml",
+        "data/rate_limit_cron.xml",
+        "data/webhook_cron.xml",
+    ],
+    "installable": True,
+    "application": True,
+    "auto_install": False,
+}

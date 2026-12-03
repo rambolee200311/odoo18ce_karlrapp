@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ir_cron_wd_api_core_mark_stale_outbound_unknown" model="ir.cron">
+        <field name="name">API Core: mark stale outbound attempts UNKNOWN</field>
+        <field name="model_id" ref="model_wd_api_core_idempotency"/>
+        <field name="state">code</field>
+        <field name="code">model._cron_mark_stale_outbound_unknown()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">1</field>
+        <field name="interval_type">minutes</field>
+        <field name="active">True</field>
+    </record>
+</odoo>

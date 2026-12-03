@@ -1,0 +1,22 @@
+{
+  "schema_version": "1",
+  "endpoints": [
+    {
+      "code": "WEBHOOK_DELIVERY",
+      "name": "Standard Webhook Delivery",
+      "route_path": "/_api_core/webhook/delivery",
+      "http_method": "POST",
+      "direction": "outbound",
+      "requires_scope": false,
+      "scope_type": null
+    }
+  ],
+  "event_types": [
+    {"event_code": "inbound.received", "schema_version": "1", "name": "Inbound Received", "description": "验货确认完成。"},
+    {"event_code": "inbound.completed", "schema_version": "1", "name": "Inbound Completed", "description": "上架完成。"},
+    {"event_code": "outbound.prepared", "schema_version": "1", "name": "Outbound Prepared", "description": "查验拣货完成。"},
+    {"event_code": "outbound.shipped", "schema_version": "1", "name": "Outbound Shipped", "description": "实际离仓确认。"},
+    {"event_code": "transfer.completed", "schema_version": "1", "name": "Transfer Completed", "description": "实际移库作业完成。"},
+    {"event_code": "stocktake.completed", "schema_version": "1", "name": "Stocktake Completed", "description": "实盘结果确认完成。"}
+  ]
+}

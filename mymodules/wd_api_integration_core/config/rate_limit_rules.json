@@ -1,0 +1,9 @@
+{
+  "schema_version": "1",
+  "defaults": {
+    "max_requests": 10,
+    "window_seconds": 1,
+    "retention_days": 2
+  },
+  "endpoints": {}
+}

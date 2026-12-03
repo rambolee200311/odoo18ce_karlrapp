@@ -1,0 +1,82 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_wd_inbound_order_list" model="ir.ui.view">
+        <field name="name">wd.order.inbound.list</field>
+        <field name="model">wd.order.inbound</field>
+        <field name="arch" type="xml">
+            <list decoration-muted="state == 'cancelled'" decoration-success="state == 'done'">
+                <field name="name"/><field name="reference"/><field name="order_date"/>
+                <field name="project_id"/><field name="owner_id"/><field name="warehouse_id"/>
+                <field name="inspection_state" readonly="1"/><field name="putaway_state" readonly="1"/><field name="state"/>
+            </list>
+        </field>
+    </record>
+    <record id="view_wd_inbound_order_form" model="ir.ui.view">
+        <field name="name">wd.order.inbound.form</field>
+        <field name="model">wd.order.inbound</field>
+        <field name="arch" type="xml">
+            <form string="Inbound Order">
+                <header>
+                    <button name="action_confirm" type="object" string="Confirm Order" class="btn-primary" invisible="state != 'draft'"/>
+                    <button name="action_inspection_complete" type="object" string="Confirm Inspection" class="btn-primary" invisible="state != 'confirmed' or inspection_state != 'pending'"/>
+                    <button name="action_create_receipt" type="object" string="Create Receipt" invisible="state != 'confirmed' or inspection_state != 'done' or picking_id"/>
+                    <button name="action_open_picking" type="object" string="Open Receipt" invisible="not picking_id"/>
+                    <button name="action_putaway_complete" type="object" string="Confirm Putaway" class="btn-primary" invisible="state != 'confirmed' or putaway_state == 'done' or not picking_id"/>
+                    <button name="action_cancel" type="object" string="Cancel" invisible="state not in ['draft', 'confirmed']"/>
+                    <field name="state" readonly="1" widget="statusbar" statusbar_visible="draft,confirmed,done,cancelled"/>
+                </header>
+                <sheet>
+                    <div class="oe_title"><h1><field name="name"/></h1></div>
+                    <group>
+                        <group><field name="reference" readonly="state != 'draft'"/><field name="order_date" readonly="state != 'draft'"/><field name="company_id" readonly="state != 'draft'"/><field name="project_id" readonly="state != 'draft'"/><field name="owner_id"/><field name="customer_id"/></group>
+                        <group><field name="warehouse_id" readonly="state != 'draft'"/><field name="receipt_category_id" readonly="state != 'draft'"/><field name="inspection_state" readonly="1"/><field name="putaway_state" readonly="1"/><field name="picking_id"/><field name="remark" readonly="state != 'draft'"/></group>
+                    </group>
+                    <notebook>
+                        <page string="Products"><field name="inbound_line_ids" readonly="state != 'draft'"><list editable="bottom"><field name="sequence" widget="handle"/><field name="product_id"/><field name="product_uom_id"/><field name="quantity"/><field name="remark"/></list></field></page>
+                        <page string="Operation History"><field name="operation_ids" readonly="1"><list create="0" edit="0" delete="0"><field name="operation_time"/><field name="operation_code"/><field name="user_id"/><field name="picking_id"/><field name="note"/></list></field></page>
+                    </notebook>
+                </sheet>
+                <chatter/>
+            </form>
+        </field>
+    </record>
+    <record id="view_wd_inbound_order_search" model="ir.ui.view">
+        <field name="name">wd.order.inbound.search</field><field name="model">wd.order.inbound</field>
+        <field name="arch" type="xml"><search><field name="name"/><field name="reference"/><field name="project_id"/><field name="owner_id"/><field name="warehouse_id"/><filter name="open" string="Open" domain="[('state', 'in', ['draft', 'confirmed'])]"/><filter name="done" string="Done" domain="[('state', '=', 'done')]"/><filter name="cancelled" string="Cancelled" domain="[('state', '=', 'cancelled')]"/></search></field>
+    </record>
+
+    <record id="view_wd_outbound_order_list" model="ir.ui.view">
+        <field name="name">wd.order.outbound.list</field><field name="model">wd.order.outbound</field>
+        <field name="arch" type="xml"><list decoration-muted="state == 'cancelled'" decoration-success="state == 'done'"><field name="name"/><field name="reference"/><field name="order_date"/><field name="project_id"/><field name="owner_id"/><field name="warehouse_id"/><field name="pick_down_state" readonly="1"/><field name="inspection_state" readonly="1"/><field name="departure_state" readonly="1"/><field name="state"/></list></field>
+    </record>
+    <record id="view_wd_outbound_order_form" model="ir.ui.view">
+        <field name="name">wd.order.outbound.form</field><field name="model">wd.order.outbound</field>
+        <field name="arch" type="xml">
+            <form string="Outbound Order"><header>
+                <button name="action_confirm" type="object" string="Confirm Order" class="btn-primary" invisible="state != 'draft'"/>
+                <button name="action_create_delivery" type="object" string="Create Delivery Picking" invisible="state != 'confirmed' or picking_id"/>
+                <button name="action_open_picking" type="object" string="Open Delivery" invisible="not picking_id"/>
+                <button name="action_pick_down_complete" type="object" string="Confirm Picking Down" invisible="state != 'confirmed' or pick_down_state == 'done' or not picking_id"/>
+                <button name="action_picking_inspection_complete" type="object" string="Confirm Picking Inspection" invisible="state != 'confirmed' or inspection_state == 'done' or pick_down_state != 'done'"/>
+                <button name="action_departure_complete" type="object" string="Confirm Actual Departure" class="btn-primary" invisible="state != 'confirmed' or inspection_state != 'done' or departure_state == 'done'"/>
+                <button name="action_cancel" type="object" string="Cancel" invisible="state not in ['draft', 'confirmed']"/>
+                <field name="state" readonly="1" widget="statusbar" statusbar_visible="draft,confirmed,done,cancelled"/>
+            </header><sheet><div class="oe_title"><h1><field name="name"/></h1></div>
+                <group><group><field name="reference" readonly="state != 'draft'"/><field name="order_date" readonly="state != 'draft'"/><field name="company_id" readonly="state != 'draft'"/><field name="project_id" readonly="state != 'draft'"/><field name="owner_id"/><field name="customer_id"/><field name="recipient_id" readonly="state != 'draft'"/></group><group><field name="warehouse_id" readonly="state != 'draft'"/><field name="delivery_category_id" readonly="state != 'draft'"/><field name="picking_id"/><field name="pick_down_state" readonly="1"/><field name="inspection_state" readonly="1"/><field name="departure_state" readonly="1"/><field name="remark" readonly="state != 'draft'"/></group></group>
+                <notebook><page string="Products"><field name="outbound_line_ids" readonly="state != 'draft'"><list editable="bottom"><field name="sequence" widget="handle"/><field name="product_id"/><field name="product_uom_id"/><field name="quantity"/><field name="remark"/></list></field></page><page string="Operation History"><field name="operation_ids" readonly="1"><list create="0" edit="0" delete="0"><field name="operation_time"/><field name="operation_code"/><field name="user_id"/><field name="picking_id"/><field name="note"/></list></field></page></notebook>
+            </sheet><chatter/></form>
+        </field>
+    </record>
+    <record id="view_wd_outbound_order_search" model="ir.ui.view"><field name="name">wd.order.outbound.search</field><field name="model">wd.order.outbound</field><field name="arch" type="xml"><search><field name="name"/><field name="reference"/><field name="project_id"/><field name="owner_id"/><field name="warehouse_id"/><filter name="open" string="Open" domain="[('state', 'in', ['draft', 'confirmed'])]"/><filter name="done" string="Done" domain="[('state', '=', 'done')]"/></search></field></record>
+
+    <record id="view_wd_transfer_order_list" model="ir.ui.view"><field name="name">wd.order.transfer.list</field><field name="model">wd.order.transfer</field><field name="arch" type="xml"><list decoration-muted="state == 'cancelled'" decoration-success="state == 'done'"><field name="name"/><field name="reference"/><field name="order_date"/><field name="project_id"/><field name="owner_id"/><field name="warehouse_id"/><field name="picking_id"/><field name="state"/></list></field></record>
+    <record id="view_wd_transfer_order_form" model="ir.ui.view"><field name="name">wd.order.transfer.form</field><field name="model">wd.order.transfer</field><field name="arch" type="xml"><form string="Internal Transfer Order"><header><button name="action_confirm" type="object" string="Confirm Order" class="btn-primary" invisible="state != 'draft'"/><button name="action_create_transfer" type="object" string="Create Internal Picking" invisible="state != 'confirmed' or picking_id"/><button name="action_open_picking" type="object" string="Open Internal Picking" invisible="not picking_id"/><button name="action_transfer_complete" type="object" string="Confirm Transfer Complete" class="btn-primary" invisible="state != 'confirmed' or not picking_id"/><button name="action_cancel" type="object" string="Cancel" invisible="state not in ['draft', 'confirmed']"/><field name="state" readonly="1" widget="statusbar" statusbar_visible="draft,confirmed,done,cancelled"/></header><sheet><div class="oe_title"><h1><field name="name"/></h1></div><group><group><field name="reference" readonly="state != 'draft'"/><field name="order_date" readonly="state != 'draft'"/><field name="company_id" readonly="state != 'draft'"/><field name="project_id" readonly="state != 'draft'"/><field name="owner_id"/><field name="customer_id"/></group><group><field name="warehouse_id" readonly="state != 'draft'"/><field name="picking_id"/><field name="remark" readonly="state != 'draft'"/></group></group><notebook><page string="Transfer Lines"><field name="transfer_line_ids" readonly="state != 'draft'"><list editable="bottom"><field name="sequence" widget="handle"/><field name="product_id"/><field name="product_uom_id"/><field name="quantity"/><field name="source_location_id"/><field name="destination_location_id"/></list></field></page><page string="Operation History"><field name="operation_ids" readonly="1"><list create="0" edit="0" delete="0"><field name="operation_time"/><field name="operation_code"/><field name="user_id"/><field name="picking_id"/><field name="note"/></list></field></page></notebook></sheet><chatter/></form></field></record>
+    <record id="view_wd_transfer_order_search" model="ir.ui.view"><field name="name">wd.order.transfer.search</field><field name="model">wd.order.transfer</field><field name="arch" type="xml"><search><field name="name"/><field name="reference"/><field name="project_id"/><field name="owner_id"/><field name="warehouse_id"/><filter name="open" string="Open" domain="[('state', 'in', ['draft', 'confirmed'])]"/><filter name="done" string="Done" domain="[('state', '=', 'done')]"/></search></field></record>
+
+    <record id="view_wd_stocktake_order_list" model="ir.ui.view"><field name="name">wd.order.stocktake.list</field><field name="model">wd.order.stocktake</field><field name="arch" type="xml"><list decoration-muted="state == 'cancelled'" decoration-success="state == 'done'"><field name="name"/><field name="reference"/><field name="order_date"/><field name="project_id"/><field name="owner_id"/><field name="warehouse_id"/><field name="count_confirmed_at"/><field name="state"/></list></field></record>
+    <record id="view_wd_stocktake_order_form" model="ir.ui.view"><field name="name">wd.order.stocktake.form</field><field name="model">wd.order.stocktake</field><field name="arch" type="xml"><form string="Stocktake Order"><header><button name="action_confirm" type="object" string="Confirm Count Plan" class="btn-primary" invisible="state != 'draft'"/><button name="action_confirm_results" type="object" string="Confirm Actual Count" class="btn-primary" invisible="state != 'confirmed'"/><button name="action_cancel" type="object" string="Cancel" invisible="state not in ['draft', 'confirmed']"/><field name="state" readonly="1" widget="statusbar" statusbar_visible="draft,confirmed,done,cancelled"/></header><sheet><div class="oe_title"><h1><field name="name"/></h1></div><group><group><field name="reference" readonly="state != 'draft'"/><field name="order_date" readonly="state != 'draft'"/><field name="company_id" readonly="state != 'draft'"/><field name="project_id" readonly="state != 'draft'"/><field name="owner_id"/><field name="customer_id"/></group><group><field name="warehouse_id" readonly="state != 'draft'"/><field name="count_confirmed_at"/><field name="remark" readonly="state != 'draft'"/></group></group><notebook><page string="Count Results"><field name="count_line_ids" readonly="state != 'draft'"><list editable="bottom"><field name="sequence" widget="handle"/><field name="product_id"/><field name="location_id"/><field name="lot_id"/><field name="package_id"/><field name="product_uom_id"/><field name="book_quantity"/><field name="reserved_quantity"/><field name="counted_quantity"/><field name="variance"/><field name="remark"/></list></field></page><page string="Operation History"><field name="operation_ids" readonly="1"><list create="0" edit="0" delete="0"><field name="operation_time"/><field name="operation_code"/><field name="user_id"/><field name="note"/></list></field></page></notebook><div class="alert alert-info" role="alert">Confirming actual counts records the result only. It does not adjust on-hand inventory.</div></sheet><chatter/></form></field></record>
+    <record id="view_wd_stocktake_order_search" model="ir.ui.view"><field name="name">wd.order.stocktake.search</field><field name="model">wd.order.stocktake</field><field name="arch" type="xml"><search><field name="name"/><field name="reference"/><field name="project_id"/><field name="owner_id"/><field name="warehouse_id"/><filter name="open" string="Open" domain="[('state', 'in', ['draft', 'confirmed'])]"/><filter name="done" string="Counted" domain="[('state', '=', 'done')]"/></search></field></record>
+
+    <record id="view_wd_order_operation_list" model="ir.ui.view"><field name="name">wd.order.operation.list</field><field name="model">wd.order.operation</field><field name="arch" type="xml"><list create="0" edit="0" delete="0"><field name="operation_time"/><field name="order_type"/><field name="operation_code"/><field name="inbound_order_id"/><field name="outbound_order_id"/><field name="transfer_order_id"/><field name="stocktake_order_id"/><field name="picking_id"/><field name="user_id"/><field name="company_id"/></list></field></record>
+    <record id="view_wd_order_operation_search" model="ir.ui.view"><field name="name">wd.order.operation.search</field><field name="model">wd.order.operation</field><field name="arch" type="xml"><search><field name="operation_code"/><field name="order_type"/><field name="user_id"/><field name="picking_id"/><field name="company_id"/><filter name="today" string="Today" date="operation_time"/></search></field></record>
+</odoo>

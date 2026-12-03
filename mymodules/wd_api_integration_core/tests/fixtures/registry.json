@@ -1,0 +1,40 @@
+{
+  "schema_version": "1",
+  "endpoints": [
+    {
+      "code": "test.inbound.order",
+      "name": "Test inbound",
+      "route_path": "/standard/inbound",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": true,
+      "scope_type": "project"
+    },
+    {
+      "code": "test.no.scope",
+      "name": "Test no scope",
+      "route_path": "/standard/test",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": false,
+      "scope_type": null
+    },
+    {
+      "code": "test.deactivate",
+      "name": "Test deactivation",
+      "route_path": "/standard/deactivate",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": false,
+      "scope_type": null
+    }
+  ],
+  "event_types": [
+    {
+      "event_code": "test.event",
+      "schema_version": "1",
+      "name": "Test event",
+      "description": "Fixture event for configuration loader tests"
+    }
+  ]
+}

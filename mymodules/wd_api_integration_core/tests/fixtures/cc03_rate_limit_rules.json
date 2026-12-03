@@ -1,0 +1,7 @@
+{
+  "schema_version": "1",
+  "defaults": {"max_requests": 50, "window_seconds": 60, "retention_days": 2},
+  "endpoints": {
+    "CC03_RATE": {"max_requests": 3, "window_seconds": 60}
+  }
+}

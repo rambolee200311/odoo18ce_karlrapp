@@ -1,0 +1,22 @@
+{
+  "schema_version": "1",
+  "defaults": {
+    "inbound": {
+      "mode": "once",
+      "on_duplicate": "return_previous",
+      "retry_failed": true,
+      "unordered_array_paths": []
+    },
+    "outbound": {
+      "mode": "stable_event",
+      "retry_failed": true,
+      "retry_unknown": "manual",
+      "processing_timeout_seconds": 120,
+      "unordered_array_paths": []
+    }
+  },
+  "endpoints": {
+    "CC03_REPEAT": {"inbound": {"mode": "repeatable"}},
+    "CC03_OUT": {"outbound": {"processing_timeout_seconds": 1}}
+  }
+}

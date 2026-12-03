@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo noupdate="1">
+    <record id="seq_wd_order_inbound" model="ir.sequence">
+        <field name="name">WD Inbound Order</field>
+        <field name="code">wd.order.inbound</field>
+        <field name="prefix">IN/%(year)s/</field>
+        <field name="padding">6</field>
+        <field name="company_id" eval="False"/>
+    </record>
+    <record id="seq_wd_order_outbound" model="ir.sequence">
+        <field name="name">WD Outbound Order</field>
+        <field name="code">wd.order.outbound</field>
+        <field name="prefix">OUT/%(year)s/</field>
+        <field name="padding">6</field>
+        <field name="company_id" eval="False"/>
+    </record>
+    <record id="seq_wd_order_transfer" model="ir.sequence">
+        <field name="name">WD Transfer Order</field>
+        <field name="code">wd.order.transfer</field>
+        <field name="prefix">TR/%(year)s/</field>
+        <field name="padding">6</field>
+        <field name="company_id" eval="False"/>
+    </record>
+    <record id="seq_wd_order_stocktake" model="ir.sequence">
+        <field name="name">WD Stocktake Order</field>
+        <field name="code">wd.order.stocktake</field>
+        <field name="prefix">ST/%(year)s/</field>
+        <field name="padding">6</field>
+        <field name="company_id" eval="False"/>
+    </record>
+</odoo>

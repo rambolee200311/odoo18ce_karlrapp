@@ -1,0 +1,51 @@
+{
+  "schema_version": "1",
+  "endpoints": {
+    "CC03_IN": {
+      "request": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "required": true}}
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "partner_id": {"type": "integer", "required": true},
+          "create_uid": {"type": "integer", "required": true},
+          "scope_ids": {"type": "array", "items": {"type": "integer"}}
+        }
+      }
+    },
+    "CC03_REPEAT": {
+      "request": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "required": true}}
+      },
+      "response": {
+        "type": "object",
+        "properties": {"count": {"type": "integer", "required": true}}
+      }
+    },
+    "CC03_SCOPE": {
+      "request": {
+        "type": "object",
+        "properties": {"name": {"type": "string", "required": true}}
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "partner_id": {"type": "integer", "required": true},
+          "create_uid": {"type": "integer", "required": true},
+          "scope_ids": {"type": "array", "items": {"type": "integer"}}
+        }
+      }
+    },
+    "CC03_OUT": {
+      "request": {"type": "object", "properties": {"event": {"type": "string", "required": true}}},
+      "response": {"type": "object", "properties": {"event": {"type": "string", "required": true}}}
+    },
+    "CC03_RATE": {
+      "request": {"type": "object", "properties": {"name": {"type": "string"}}},
+      "response": {"type": "object", "properties": {"name": {"type": "string"}}}
+    }
+  }
+}

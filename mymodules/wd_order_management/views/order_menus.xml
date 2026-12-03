@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="action_wd_inbound_order" model="ir.actions.act_window"><field name="name">Inbound Orders</field><field name="res_model">wd.order.inbound</field><field name="view_mode">list,form</field><field name="search_view_id" ref="view_wd_inbound_order_search"/></record>
+    <record id="action_wd_outbound_order" model="ir.actions.act_window"><field name="name">Outbound Orders</field><field name="res_model">wd.order.outbound</field><field name="view_mode">list,form</field><field name="search_view_id" ref="view_wd_outbound_order_search"/></record>
+    <record id="action_wd_transfer_order" model="ir.actions.act_window"><field name="name">Transfer Orders</field><field name="res_model">wd.order.transfer</field><field name="view_mode">list,form</field><field name="search_view_id" ref="view_wd_transfer_order_search"/></record>
+    <record id="action_wd_stocktake_order" model="ir.actions.act_window"><field name="name">Stocktake Orders</field><field name="res_model">wd.order.stocktake</field><field name="view_mode">list,form</field><field name="search_view_id" ref="view_wd_stocktake_order_search"/></record>
+    <record id="action_wd_order_operation" model="ir.actions.act_window"><field name="name">Warehouse Operation Log</field><field name="res_model">wd.order.operation</field><field name="view_mode">list</field><field name="search_view_id" ref="view_wd_order_operation_search"/></record>
+
+    <menuitem id="menu_wd_order_root" name="WD Order Management" sequence="51" groups="group_wd_order_user"/>
+    <menuitem id="menu_wd_inbound_order" name="Inbound Orders" parent="menu_wd_order_root" action="action_wd_inbound_order" sequence="10" groups="group_wd_order_user"/>
+    <menuitem id="menu_wd_outbound_order" name="Outbound Orders" parent="menu_wd_order_root" action="action_wd_outbound_order" sequence="20" groups="group_wd_order_user"/>
+    <menuitem id="menu_wd_transfer_order" name="Transfer Orders" parent="menu_wd_order_root" action="action_wd_transfer_order" sequence="30" groups="group_wd_order_user"/>
+    <menuitem id="menu_wd_stocktake_order" name="Stocktake Orders" parent="menu_wd_order_root" action="action_wd_stocktake_order" sequence="40" groups="group_wd_order_user"/>
+    <menuitem id="menu_wd_order_operations" name="Warehouse Operation Log" parent="menu_wd_order_root" action="action_wd_order_operation" sequence="50" groups="group_wd_order_user"/>
+</odoo>

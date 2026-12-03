@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_wd_master_root" name="WD Master Data"
+        sequence="30" groups="wd_master_data.group_master_data_user,base.group_system"/>
+    <menuitem id="menu_wd_master_companies" name="Companies"
+        parent="menu_wd_master_root" action="base.action_res_company_form"
+        sequence="5" groups="base.group_system"/>
+    <menuitem id="menu_wd_master_partners" name="Business Partners"
+        parent="menu_wd_master_root" sequence="10"/>
+    <menuitem id="menu_wd_master_customers" name="Customers"
+        parent="menu_wd_master_partners" action="action_wd_master_customers" sequence="10"/>
+    <menuitem id="menu_wd_master_owners" name="Inventory Owners"
+        parent="menu_wd_master_partners" action="action_wd_master_owners" sequence="20"/>
+    <menuitem id="menu_wd_master_projects" name="Projects"
+        parent="menu_wd_master_root" action="action_wd_master_projects" sequence="20"/>
+    <menuitem id="menu_wd_master_warehouse" name="Warehouses and Locations"
+        parent="menu_wd_master_root" sequence="30"/>
+    <menuitem id="menu_wd_master_warehouses" name="Warehouses"
+        parent="menu_wd_master_warehouse" action="action_wd_master_warehouses" sequence="10"/>
+    <menuitem id="menu_wd_master_locations" name="Locations"
+        parent="menu_wd_master_warehouse" action="action_wd_master_locations" sequence="20"/>
+    <menuitem id="menu_wd_master_products" name="Products"
+        parent="menu_wd_master_root" sequence="40"/>
+    <menuitem id="menu_wd_master_product_categories" name="Product Categories"
+        parent="menu_wd_master_products" action="action_wd_master_product_categories" sequence="10"/>
+    <menuitem id="menu_wd_master_product_templates" name="Products"
+        parent="menu_wd_master_products" action="action_wd_master_products" sequence="20"/>
+    <menuitem id="menu_wd_master_product_variants" name="Product Variants"
+        parent="menu_wd_master_products" action="action_wd_master_product_variants" sequence="30"/>
+    <menuitem id="menu_wd_master_owner_products" name="Owner Products"
+        parent="menu_wd_master_products" action="action_wd_master_owner_products" sequence="40"/>
+    <menuitem id="menu_wd_master_uoms" name="Units of Measure"
+        parent="menu_wd_master_products" action="action_wd_master_uoms" sequence="50"/>
+    <menuitem id="menu_wd_master_categories" name="Warehouse Categories"
+        parent="menu_wd_master_root" sequence="50"/>
+    <menuitem id="menu_wd_master_inbound_categories" name="Inbound Receipt Categories"
+        parent="menu_wd_master_categories" action="action_wd_master_inbound_categories" sequence="10"/>
+    <menuitem id="menu_wd_master_outbound_categories" name="Outbound Delivery Categories"
+        parent="menu_wd_master_categories" action="action_wd_master_outbound_categories" sequence="20"/>
+    <menuitem id="menu_wd_master_stock_config" name="Stock Configuration"
+        parent="menu_wd_master_root" sequence="60"/>
+    <menuitem id="menu_wd_master_operation_types" name="Operation Types"
+        parent="menu_wd_master_stock_config" action="action_wd_master_operation_types" sequence="10"/>
+    <menuitem id="menu_wd_master_routes" name="Routes"
+        parent="menu_wd_master_stock_config" action="action_wd_master_routes" sequence="20"/>
+    <menuitem id="menu_wd_master_rules" name="Stock Rules"
+        parent="menu_wd_master_stock_config" action="action_wd_master_rules" sequence="30"/>
+</odoo>

@@ -1,0 +1,5 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_wd_master_owner_product_user,wd.master.owner.product user,model_wd_master_owner_product,wd_master_data.group_master_data_user,1,0,0,0
+access_wd_master_owner_product_manager,wd.master.owner.product manager,model_wd_master_owner_product,wd_master_data.group_master_data_manager,1,1,1,1
+access_wd_master_document_category_user,wd.master.document.category user,model_wd_master_document_category,wd_master_data.group_master_data_user,1,0,0,0
+access_wd_master_document_category_manager,wd.master.document.category manager,model_wd_master_document_category,wd_master_data.group_master_data_manager,1,1,1,1

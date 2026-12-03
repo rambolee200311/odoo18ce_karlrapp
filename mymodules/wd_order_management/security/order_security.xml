@@ -1,0 +1,72 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="module_category_wd_order_management" model="ir.module.category">
+        <field name="name">WD Order Management</field>
+        <field name="sequence">37</field>
+    </record>
+    <record id="group_wd_order_user" model="res.groups">
+        <field name="name">WD Order User</field>
+        <field name="category_id" ref="module_category_wd_order_management"/>
+        <field name="implied_ids" eval="[(4, ref('base.group_user')), (4, ref('stock.group_stock_user')), (4, ref('wd_master_data.group_master_data_user'))]"/>
+    </record>
+    <record id="group_wd_order_manager" model="res.groups">
+        <field name="name">WD Order Manager</field>
+        <field name="category_id" ref="module_category_wd_order_management"/>
+        <field name="implied_ids" eval="[(4, ref('wd_order_management.group_wd_order_user')), (4, ref('stock.group_stock_manager'))]"/>
+    </record>
+
+    <record id="rule_wd_inbound_company" model="ir.rule">
+        <field name="name">WD inbound orders: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_inbound"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+    <record id="rule_wd_inbound_line_company" model="ir.rule">
+        <field name="name">WD inbound lines: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_inbound_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+    <record id="rule_wd_outbound_company" model="ir.rule">
+        <field name="name">WD outbound orders: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_outbound"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+    <record id="rule_wd_outbound_line_company" model="ir.rule">
+        <field name="name">WD outbound lines: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_outbound_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+    <record id="rule_wd_transfer_company" model="ir.rule">
+        <field name="name">WD transfer orders: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_transfer"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+    <record id="rule_wd_transfer_line_company" model="ir.rule">
+        <field name="name">WD transfer lines: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_transfer_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+    <record id="rule_wd_stocktake_company" model="ir.rule">
+        <field name="name">WD stocktake orders: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_stocktake"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+    <record id="rule_wd_stocktake_line_company" model="ir.rule">
+        <field name="name">WD stocktake lines: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_stocktake_line"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+    <record id="rule_wd_operation_company" model="ir.rule">
+        <field name="name">WD operation logs: allowed companies</field>
+        <field name="model_id" ref="model_wd_order_operation"/>
+        <field name="domain_force">[('company_id', 'in', company_ids)]</field>
+        <field name="groups" eval="[(4, ref('group_wd_order_user'))]"/>
+    </record>
+</odoo>

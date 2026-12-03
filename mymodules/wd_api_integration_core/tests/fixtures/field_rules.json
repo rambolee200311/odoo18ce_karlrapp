@@ -1,0 +1,49 @@
+{
+  "schema_version": "1",
+  "endpoints": {
+    "TEST_NESTED": {
+      "request": {
+        "type": "object",
+        "properties": {
+          "name": {"type": "string", "required": true, "min_length": 2, "max_length": 20},
+          "amount": {"type": "decimal", "required": true, "precision": 8, "scale": 2},
+          "active": {"type": "boolean", "required": true},
+          "operation_time": {"type": "datetime", "required": true, "format": "%Y-%m-%d %H:%M:%S"},
+          "note": {"type": "string", "nullable": true, "allow_empty": true},
+          "details": {
+            "type": "array",
+            "required": true,
+            "min_items": 1,
+            "items": {
+              "type": "object",
+              "properties": {
+                "product_code": {"type": "string", "required": true},
+                "quantity": {"type": "integer", "required": true},
+                "memo": {"type": "string", "nullable": true, "allow_empty": true}
+              }
+            }
+          },
+          "nested_groups": {
+            "type": "array",
+            "items": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "properties": {
+                  "sku": {"type": "string", "required": true}
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "type": "object",
+        "properties": {
+          "accepted": {"type": "boolean", "required": true},
+          "count": {"type": "integer", "required": true}
+        }
+      }
+    }
+  }
+}

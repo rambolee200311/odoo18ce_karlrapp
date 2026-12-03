@@ -1,0 +1,15 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_wd_api_core_user_admin,wd.api.core.api.user admin,model_wd_api_core_api_user,wd_api_integration_core.group_api_core_admin,1,1,1,1
+access_wd_api_core_token_read,wd.api.core.token admin read,model_wd_api_core_token,wd_api_integration_core.group_api_core_admin,1,0,0,0
+access_wd_api_core_endpoint_admin,wd.api.core.endpoint admin,model_wd_api_core_endpoint,wd_api_integration_core.group_api_core_admin,1,1,1,1
+access_wd_api_core_scope_admin,wd.api.core.scope admin,model_wd_api_core_scope,wd_api_integration_core.group_api_core_admin,1,1,1,1
+access_wd_api_core_event_type_admin,wd.api.core.event.type admin,model_wd_api_core_event_type,wd_api_integration_core.group_api_core_admin,1,1,1,1
+access_wd_api_core_credential_wizard_admin,wd.api.core.credential.wizard admin,model_wd_api_core_credential_wizard,wd_api_integration_core.group_api_core_admin,1,1,1,1
+access_wd_api_core_log_admin,wd.api.core.api.log admin read only,model_wd_api_core_api_log,wd_api_integration_core.group_api_core_admin,1,0,0,0
+access_wd_api_core_idempotency_admin,wd.api.core.idempotency.record admin read only,model_wd_api_core_idempotency_record,wd_api_integration_core.group_api_core_admin,1,0,0,0
+access_wd_api_core_rate_counter_admin,wd.api.core.rate.counter admin read only,model_wd_api_core_rate_counter,wd_api_integration_core.group_api_core_admin,1,0,0,0
+access_wd_api_core_webhook_event_admin,wd.api.core.webhook.event admin read only,model_wd_api_core_webhook_event,wd_api_integration_core.group_api_core_admin,1,0,0,0
+access_wd_api_core_webhook_subscription_admin,wd.api.core.webhook.subscription admin,model_wd_api_core_webhook_subscription,wd_api_integration_core.group_api_core_admin,1,1,1,1
+access_wd_api_core_webhook_delivery_admin,wd.api.core.webhook.delivery admin read only,model_wd_api_core_webhook_delivery,wd_api_integration_core.group_api_core_admin,1,0,0,0
+access_wd_api_core_webhook_unknown_wizard_admin,wd.api.core.webhook.unknown.wizard admin,model_wd_api_core_webhook_unknown_wizard,wd_api_integration_core.group_api_core_admin,1,1,1,1
+access_wd_api_core_webhook_dashboard_admin,wd.api.core.webhook.dashboard admin,model_wd_api_core_webhook_dashboard,wd_api_integration_core.group_api_core_admin,1,1,1,1

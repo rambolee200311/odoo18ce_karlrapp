@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="ir_cron_wd_api_core_cleanup_rate_windows" model="ir.cron">
+        <field name="name">API Core: clean old rate limit windows</field>
+        <field name="model_id" ref="model_wd_api_core_rate_limiter"/>
+        <field name="state">code</field>
+        <field name="code">model.cleanup_old_windows()</field>
+        <field name="user_id" ref="base.user_root"/>
+        <field name="interval_number">1</field>
+        <field name="interval_type">days</field>
+        <field name="active">True</field>
+    </record>
+</odoo>

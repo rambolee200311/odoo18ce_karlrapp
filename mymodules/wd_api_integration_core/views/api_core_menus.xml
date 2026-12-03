@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <menuitem id="menu_api_core_root" name="API Integration Core" sequence="80" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_users" name="API Users" parent="menu_api_core_root" action="action_api_core_users" sequence="10" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_endpoints" name="Endpoint Registry" parent="menu_api_core_root" action="action_api_core_endpoints" sequence="20" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_scopes" name="授权范围" parent="menu_api_core_root" action="action_api_core_scopes" sequence="30" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_event_types" name="Event Type Registry" parent="menu_api_core_root" action="action_api_core_event_types" sequence="40" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_logs" name="API Log" parent="menu_api_core_root" action="action_api_core_logs" sequence="50" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_idempotency" name="Idempotency" parent="menu_api_core_root" action="action_api_core_idempotency" sequence="60" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_rate_counters" name="Rate Limit Counters" parent="menu_api_core_root" action="action_api_core_rate_counters" sequence="70" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_webhooks" name="Webhooks" parent="menu_api_core_root" sequence="80" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_webhook_dashboard" name="Dashboard" parent="menu_api_core_webhooks" action="action_api_core_webhook_dashboard" sequence="10" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_webhook_subscriptions" name="Subscriptions" parent="menu_api_core_webhooks" action="action_api_core_webhook_subscriptions" sequence="20" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_webhook_events" name="Events" parent="menu_api_core_webhooks" action="action_api_core_webhook_events" sequence="30" groups="wd_api_integration_core.group_api_core_admin"/>
+    <menuitem id="menu_api_core_webhook_deliveries" name="Deliveries" parent="menu_api_core_webhooks" action="action_api_core_webhook_deliveries" sequence="40" groups="wd_api_integration_core.group_api_core_admin"/>
+</odoo>

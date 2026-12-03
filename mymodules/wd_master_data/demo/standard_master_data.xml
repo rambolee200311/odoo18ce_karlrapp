@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="demo_customer_a" model="res.partner">
+        <field name="name">WDMD Demo Customer A</field>
+        <field name="company_type">company</field>
+        <field name="wd_is_customer">True</field>
+        <field name="wd_customer_code">WDMD-CUST-A</field>
+    </record>
+    <record id="demo_customer_b" model="res.partner">
+        <field name="name">WDMD Demo Customer B</field>
+        <field name="company_type">company</field>
+        <field name="wd_is_customer">True</field>
+        <field name="wd_customer_code">WDMD-CUST-B</field>
+    </record>
+    <record id="demo_owner_a" model="res.partner">
+        <field name="name">WDMD Demo Owner A</field>
+        <field name="company_type">company</field>
+        <field name="wd_is_owner">True</field>
+        <field name="wd_owner_code">WDMD-OWNER-A</field>
+    </record>
+    <record id="demo_owner_b" model="res.partner">
+        <field name="name">WDMD Demo Owner B</field>
+        <field name="company_type">company</field>
+        <field name="wd_is_owner">True</field>
+        <field name="wd_owner_code">WDMD-OWNER-B</field>
+    </record>
+
+    <record id="demo_warehouse_a" model="stock.warehouse">
+        <field name="name">WDMD Demo Warehouse A</field>
+        <field name="code">WDA01</field>
+        <field name="company_id" ref="base.main_company"/>
+        <field name="reception_steps">one_step</field>
+        <field name="delivery_steps">ship_only</field>
+    </record>
+    <record id="demo_warehouse_b" model="stock.warehouse">
+        <field name="name">WDMD Demo Warehouse B</field>
+        <field name="code">WDB01</field>
+        <field name="company_id" ref="base.main_company"/>
+        <field name="reception_steps">one_step</field>
+        <field name="delivery_steps">ship_only</field>
+    </record>
+
+    <record id="demo_project_a" model="project.project">
+        <field name="name">WDMD Demo Project A</field>
+        <field name="company_id" ref="base.main_company"/>
+        <field name="wd_code">WDMD-PROJECT-A</field>
+        <field name="wd_customer_id" ref="demo_customer_a"/>
+        <field name="wd_owner_id" ref="demo_owner_a"/>
+        <field name="wd_warehouse_id" ref="demo_warehouse_a"/>
+    </record>
+    <record id="demo_project_b" model="project.project">
+        <field name="name">WDMD Demo Project B</field>
+        <field name="company_id" ref="base.main_company"/>
+        <field name="wd_code">WDMD-PROJECT-B</field>
+        <field name="wd_customer_id" ref="demo_customer_b"/>
+        <field name="wd_owner_id" ref="demo_owner_b"/>
+        <field name="wd_warehouse_id" ref="demo_warehouse_b"/>
+    </record>
+
+    <record id="demo_product_category" model="product.category">
+        <field name="name">WDMD Demo Products</field>
+    </record>
+    <record id="demo_product_owner_a" model="product.template">
+        <field name="name">WDMD Shared Code Product for Owner A</field>
+        <field name="default_code">MD-SHARED-A</field>
+        <field name="categ_id" ref="demo_product_category"/>
+        <field name="type">consu</field>
+        <field name="is_storable">True</field>
+        <field name="tracking">none</field>
+        <field name="uom_id" ref="uom.product_uom_unit"/>
+        <field name="uom_po_id" ref="uom.product_uom_unit"/>
+    </record>
+    <record id="demo_product_owner_b" model="product.template">
+        <field name="name">WDMD Shared Code Product for Owner B</field>
+        <field name="default_code">MD-SHARED-B</field>
+        <field name="categ_id" ref="demo_product_category"/>
+        <field name="type">consu</field>
+        <field name="is_storable">True</field>
+        <field name="tracking">none</field>
+        <field name="uom_id" ref="uom.product_uom_unit"/>
+        <field name="uom_po_id" ref="uom.product_uom_unit"/>
+    </record>
+    <record id="demo_product_lot" model="product.template">
+        <field name="name">WDMD Lot Tracked Product</field>
+        <field name="default_code">MD-LOT</field>
+        <field name="categ_id" ref="demo_product_category"/>
+        <field name="type">consu</field>
+        <field name="is_storable">True</field>
+        <field name="tracking">lot</field>
+        <field name="uom_id" ref="uom.product_uom_unit"/>
+        <field name="uom_po_id" ref="uom.product_uom_unit"/>
+    </record>
+    <record id="demo_product_serial" model="product.template">
+        <field name="name">WDMD Serial Tracked Product</field>
+        <field name="default_code">MD-SERIAL</field>
+        <field name="categ_id" ref="demo_product_category"/>
+        <field name="type">consu</field>
+        <field name="is_storable">True</field>
+        <field name="tracking">serial</field>
+        <field name="uom_id" ref="uom.product_uom_unit"/>
+        <field name="uom_po_id" ref="uom.product_uom_unit"/>
+    </record>
+
+    <record id="demo_inbound_category" model="wd.master.document.category">
+        <field name="name">WDMD Standard Receipt</field>
+        <field name="code">WDMD-RECEIPT</field>
+        <field name="direction">inbound</field>
+        <field name="company_id" ref="base.main_company"/>
+    </record>
+    <record id="demo_outbound_category" model="wd.master.document.category">
+        <field name="name">WDMD Standard Delivery</field>
+        <field name="code">WDMD-DELIVERY</field>
+        <field name="direction">outbound</field>
+        <field name="company_id" ref="base.main_company"/>
+    </record>
+
+    <function model="wd.master.owner.product" name="_initialize_standard_demo_mappings"/>
+</odoo>

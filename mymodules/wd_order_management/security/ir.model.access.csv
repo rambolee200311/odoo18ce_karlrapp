@@ -1,0 +1,10 @@
+id,name,model_id:id,group_id:id,perm_read,perm_write,perm_create,perm_unlink
+access_wd_order_inbound_user,wd.order.inbound user,model_wd_order_inbound,wd_order_management.group_wd_order_user,1,1,1,1
+access_wd_order_inbound_line_user,wd.order.inbound.line user,model_wd_order_inbound_line,wd_order_management.group_wd_order_user,1,1,1,1
+access_wd_order_outbound_user,wd.order.outbound user,model_wd_order_outbound,wd_order_management.group_wd_order_user,1,1,1,1
+access_wd_order_outbound_line_user,wd.order.outbound.line user,model_wd_order_outbound_line,wd_order_management.group_wd_order_user,1,1,1,1
+access_wd_order_transfer_user,wd.order.transfer user,model_wd_order_transfer,wd_order_management.group_wd_order_user,1,1,1,1
+access_wd_order_transfer_line_user,wd.order.transfer.line user,model_wd_order_transfer_line,wd_order_management.group_wd_order_user,1,1,1,1
+access_wd_order_stocktake_user,wd.order.stocktake user,model_wd_order_stocktake,wd_order_management.group_wd_order_user,1,1,1,1
+access_wd_order_stocktake_line_user,wd.order.stocktake.line user,model_wd_order_stocktake_line,wd_order_management.group_wd_order_user,1,1,1,1
+access_wd_order_operation_user,wd.order.operation user,model_wd_order_operation,wd_order_management.group_wd_order_user,1,0,1,0

@@ -1,0 +1,1161 @@
+General API Integration Framework 技术方案 v0.7
+版本： v0.7\
+状态： Draft\
+适用平台： Odoo 18 Community Edition\
+项目模块： wd_api_integration_core + wd_wms_integration\
+项目定位： 通用 API 集成技术底座及 3PL WMS 双向标准业务集成体系\
+修订基础： v0.6（含六个 WMS 标准业务事件）
+1. 项目目标与范围
+1. 项目目标
+构建独立、可复用、可管理、可监控的 API Integration Framework，为 Odoo 与外部 ERP、WMS、TMS 等系统之间的数据交换提供统一技术底座。
+总体设计：
+稳定的 API Core + Inbound/Outbound Pipeline + Webhook Service + 声明式 Configuration + 独立 Business Handler + Odoo Backend UI + WMS 标准业务集成层
+框架既提供通用 API 执行能力，也提供管理员和运维用户日常使用的 Odoo 后台界面。
+2. 本期范围
+3. 建立八大通用 API Core 组件。
+4. 同时支持 Inbound 和 Outbound API 集成。
+5. 使用 JSON 定义协议、字段校验、幂等及限流规则。
+6. 支持多 API User、独立认证凭证及 Endpoint 授权。
+7. 提供 API 管理、日志查询、运行监控和异常处理界面。
+8. 支持 UNKNOWN 幂等异常的人工核对与受控处理。
+9. 使用 Odoo 原生 ORM、ACL、Record Rules、Views 和 PostgreSQL。
+10. 以首个实际客户集成项目完成技术验证及业务验收。
+11. 保持 Core 与客户 Business Handler 解耦。
+12. 支持统一 Webhook 事件注册、订阅、持久化、人工/自动触发及异步发送。
+13. 预设 WorldDepot WMS 六个标准业务事件，支持客户按货主、项目及授权范围订阅；Core 不依赖 WMS。
+14. 提供六个最小标准入站业务服务及 BeeSmart 默认 API 协议；客户可直接使用默认协议，或通过独立 Adapter 适配其协议。
+15. 非目标
+本期不实施：
+• 独立多租户管理平台。
+• 通用 SDK 发布。
+• 独立 Core 版本发布体系。
+• 通用业务字段映射引擎。
+• 复杂工作流及规则引擎。
+• 多客户兼容性预开发。
+• 完整可视化 JSON 协议编辑器。
+• 独立于 Odoo 的 API 管理门户。
+• 独立消息中间件、复杂事件总线、任意模型字段监听及通用工作流引擎。
+• 强制改造已上线或正在部署的客户接口。
+本期支持多 API User 和多客户账号，但不开发独立 Tenant Manager。
+2. 总体架构
+1. 逻辑架构
+┌──────────────────────────────────────────────┐
+│               Odoo Backend UI                │
+│                                              │
+│   Management UI          Operations UI       │
+│   API Users              Dashboard           │
+│   Endpoint Registry      API Logs            │
+│   Configuration Status   Exceptions          │
+│                           UNKNOWN Resolution │
+└──────────────────────┬───────────────────────┘
+                   │
+                   ▼┌──────────────────────────────────────────────┐
+│             API Integration Core             │
+│                                              │
+│   API User              Token                │
+│   Log                   Error                │
+│   Required Validator    Type Validator       │
+│   Idempotency           Rate Limiter         │
+│                                              │
+│        Inbound / Outbound Pipeline           │
+│              Webhook Service                 │
+└───────────────┬──────────────────────────────┘
+            │ 读取已加载规则
+            ▼┌──────────────────────────────────────────────┐
+│               Configuration                  │
+│                                              │
+│   Endpoint / Auth / Validation               │
+│   Idempotency / RateLimit / Error Mapping    │
+└──────────────────────────────────────────────┘
+┌──────────────────────────────────────────────┐
+│               Business Handler               │
+│                                              │
+│   客户字段映射 / 业务规则 / Odoo ORM          │
+│   通过 Core 公开接口接入执行管道              │
+└──────────────────────────────────────────────┘
+1. 分层职责
+层级
+职责
+API Core
+通用 API 技术能力与执行管道
+Webhook Service
+业务事件注册、订阅、持久化与发送调度；复用 Outbound Pipeline
+Configuration
+声明式协议和技术规则
+Business Handler
+客户协议映射、特殊业务规则；优先调用标准业务服务
+Management UI
+API 账号、Endpoint 和配置管理
+Operations UI
+日志、运行监控、异常核对与处理
+1. 依赖原则
+2. Core 不依赖具体客户的模型、字段或 Handler。
+3. Business Handler 通过 Core 公开接口使用通用能力。
+4. Core 在运行期读取启动时加载并校验的配置对象。
+5. 管理及运维界面通过公开服务接口执行操作。
+6. UI 不直接修改幂等状态、Token 缓存或其他 Core 内部运行状态。
+7. 客户业务界面由客户模块负责，不进入通用 Core。
+8. Core 不包含任何客户特定的业务规则。
+9. 业务模块显式发布已确认的业务事件；Core 不监听任意 ORM write，也不推断业务完成。
+10. WMS 标准业务集成层依赖 Core 与 WorldDepot；客户 Adapter 依赖所需标准服务，不允许 Core 反向依赖。
+3. Core 八大组件
+本章保留 v0.4 的八大组件及其基本职责。
+1. API User
+职责： 管理 API 调用身份、账号、凭证和 Endpoint 访问权限。
+支持多账号、Inbound 认证、Outbound 凭证加载、账号启停、Endpoint 授权及鉴权头生成。
+接口：
+authenticate(request) -> ApiIdentityauthorize(identity, endpoint) -> AuthorizationResultget_credential(account_id) -> Credentialbuild_auth_headers(account_id, token=None) -> dict认证失败返回 Authentication 类错误（HTTP 401 语义）；认证成功但无接口权限返回 Authorization 类错误（HTTP 403 语义）。
+新增管理要求：
+• API User 在 Odoo 后台创建和维护。
+• 每个账号可以授权多个 Endpoint。
+• 账号可单独停用。
+• 凭证支持安全轮换。
+• 凭证不得以明文显示或记录。
+• 日志、幂等和限流应包含账号作用域。
+API User 是外部系统调用身份，不等同于 Odoo 后台登录用户。其业务执行权限通过明确授权的 Odoo 服务身份及适用的访问规则落实。
+2. Token
+职责： 管理外部系统访问令牌的获取、缓存、刷新和失效处理。
+get_token(account_id) -> Tokeninvalidate(account_id)保留 v0.4 的 Token 生命周期、预刷新、受控重试及并发刷新单飞机制。
+多 Worker 部署必须使用数据库或共享缓存级协调，不能依赖进程内锁实现全局保护。
+后台允许管理员查看 Token 状态和过期时间，但不显示 Token 明文。
+3. Log
+职责： 结构化记录 API 请求、响应、错误及执行耗时。
+主要字段：
+字段
+说明
+trace_id
+请求链路标识
+direction
+inbound / outbound
+endpoint
+接口标识
+account_id
+API 账号
+request_time
+请求时间
+duration_ms
+执行耗时
+http_status
+HTTP 状态
+result
+执行结果
+error_code
+错误码
+request_data
+脱敏请求数据
+response_data
+脱敏响应数据
+新增要求：
+• Odoo 后台提供日志 List、Form 和 Search View。
+• 支持按账号、Endpoint、方向、状态、时间及 traceId 查询。
+• 日志只读，不允许普通用户修改。
+• 关联幂等记录和异常处理记录。
+• 日志失败不得覆盖原始业务异常。
+• 记录保留期限由运维策略管理。
+4. Error
+职责： 统一技术错误与业务错误结构。
+{
+"code": "VALIDATION_ERROR",
+"message": "Invalid field value",
+"traceId": "abc123",
+"details": []
+}保留八类错误：
+Authentication、Authorization、Validation、Idempotency、RateLimit、Transport、Business、Internal。
+Core 负责技术错误映射，Business Handler 负责业务错误语义。
+重试仅适用于明确可重试的情况。UNKNOWN 不允许被自动重试策略选中。
+新增要求：错误可在后台日志及异常界面中查询，显示错误码、说明、关联请求及处理状态。
+5. Required Validator
+职责： 根据配置执行必填字段校验。
+validate(payload, required_fields) -> ValidationResult规则：
+• 必填字段缺失：失败。
+• 必填字段为 null：失败。
+• 非必填字段缺失：通过。
+• 非必填字段为 null：由 nullable 规则决定。
+• 数值 0、布尔值 false 不得误判为空。
+• 空字符串是否允许，由字段规则明确指定。
+6. Type Validator
+职责： 执行字段类型、格式及范围校验。
+支持 string、integer、number、boolean、object、array，以及 nullable 规则。
+默认严格类型校验，不自动转换字符串和数字。
+例如：
+{
+"amount": {
+"type": "number",
+"required": false,
+"nullable": true
+}
+}字段缺失、null、0 和合法数字均通过；数字字符串和空字符串不通过。
+金额精度、币种和业务有效性由 Business Handler 处理。
+7. Idempotency
+职责： 防止重复请求造成重复业务执行，并处理 Outbound 结果不确定问题。
+保留 v0.4 的 Inbound 和 Outbound 两套状态机。
+8. Inbound
+PENDING
+↓
+IN_PROGRESS
+├── SUCCEEDED
+├── FAILED_RETRYABLE
+├── FAILED_FINAL
+└── UNKNOWN接口：
+begin_inbound(scope, key, fingerprint)complete_inbound(scope, key, result)fail_inbound(scope, key, error, retryable)reconcile_after_rollback(scope, key)mark_unknown(scope, key, reason)事务规则：
+• begin_inbound() 使用独立事务获得执行权。
+• complete_inbound() 与业务事务原子提交。
+• 明确回滚后，由独立事务执行 reconcile_after_rollback()。
+• 进程崩溃或事务结果无法确认时，超时扫描转入 UNKNOWN。
+• UNKNOWN 不自动放行重试。
+9. Outbound
+PENDING
+↓
+SENDING
+├── ACK_SUCCEEDED
+├── ACK_FAILED
+└── UNKNOWN
+↓
+人工核对 / 外部结果查询
+↓
+受控状态转换接口：
+begin_outbound(scope, key, fingerprint)mark_sending(scope, key)mark_ack_success(scope, key, result)mark_ack_failed(scope, key, error, retryable)mark_unknown(scope, key, reason)resolve_unknown(scope, key, resolved_state, evidence)关键约束：
+10. mark_sending() 必须在 HTTP 发送前独立提交。
+11. 超时或连接中断进入 UNKNOWN。
+12. UNKNOWN 不得自动重发。
+13. 状态解除必须有核对结果及证据。
+14. 人工处理通过受控服务接口完成。
+15. 状态变更应记录处理人、处理时间、原状态、新状态及依据。
+发送前的 SENDING 表示已进入可能发送的阶段，不保证网络请求已经实际发出。对于该状态下的崩溃，仍按结果不确定处理。
+16. 持久化及超时扫描
+使用 PostgreSQL 存储幂等记录，scope + direction + key 建立唯一约束。
+Odoo ir.cron 负责扫描超时记录并迁移至 UNKNOWN，不负责自动重放业务。
+多 Worker 环境下必须保证扫描任务的并发安全。
+17. Rate Limiter
+职责： 按账号、Endpoint 控制调用频率及并发。
+acquire(resource_key) -> Permit保留 v0.4 规则：
+• enabled: false：关闭限流。
+• enabled: true, qps > 0：按阈值执行。
+• enabled: true, qps: 0：配置非法。
+• 缺失字段按 JSON Schema 校验，不使用隐式默认值。
+多 Worker 环境必须使用共享状态或网关统一限流。
+4. Webhook Service 设计
+1. 定位与边界
+Webhook 是 Core 的事件驱动集成服务，不是第九个基础组件。普通主动 Outbound 调用继续可用；Webhook 复用同一执行管道、认证、校验、限流、幂等、日志和异常处理。入站 Webhook 作为普通 Inbound Endpoint 接入，不另建接收管道。
+业务模块定义事件语义、发生时点、来源记录和业务权限；客户 Handler 构造客户协议 Payload、解释远端业务响应。Core 不定义收货、上架、离仓等具体业务规则，也不要求外部客户采用统一报文。
+2. 事件注册与订阅
+对象
+职责
+
+Event Type
+由业务模块注册稳定事件编码、说明及来源契约
+
+Subscription
+将事件类型及明确业务范围关联至 API User、Outbound Endpoint 和已注册 Handler；支持启停及人工/自动触发
+
+Event
+记录唯一事件身份、发生时间、来源模型/记录、业务范围及必要事实快照
+
+Delivery
+每个事件与订阅对应一条投递任务，关联 Payload、幂等记录、日志及异常
+
+订阅不得仅凭事件名称跨货主广播。业务范围由业务模块提供并验证，管理员仅可绑定已授权的账号和 Endpoint。协议规则仍来自 JSON；订阅属于后台运行管理数据，不复制协议定义。订阅变更仅影响后续事件；已有投递保留目标及配置版本，停用或授权撤销后暂停发送，不静默改投其他目标。
+3. 触发与事务
+业务确认 → 同一数据库事务保存业务事实、Event、Delivery
+        → 提交成功 → 后台调度 → Customer Handler / 固定 Payload
+        → Outbound Pipeline → API Log / Idempotency / Exception业务回滚时事件及待投递记录一并回滚；不得在业务提交前发送外部 HTTP。采用 PostgreSQL 持久化待发送记录（Transactional Outbox 思路）和 Odoo ir.cron 调度，不要求额外中间件。仓库作业成功与外部通知成功独立显示。人工触发使用相同事件身份和投递管道，不重复确认业务事实。已完成业务的补发须由授权用户显式发起。
+事件身份由业务模块提供稳定业务键及必要生命周期/版本，不能使用随机请求 ID 代替；Event 唯一约束及 Event + Subscription 唯一约束防止重复入队。每次实际发送仍追加日志。对首次发送及重发使用可追溯的事实快照和固定 Payload，不从已变化的库存重新推算历史事实。具体快照结构由 Handler 契约决定。
+4. 调度与结果处理
+投递状态
+含义
+
+WAITING_TRIGGER
+人工订阅已记录，等待授权用户触发
+
+PENDING
+已提交、待发送
+
+PROCESSING
+已获得调度执行权
+
+SUCCEEDED
+远端明确成功
+
+FAILED
+明确失败，按策略人工或受控重试
+
+UNKNOWN
+无法确定远端结果，进入现有异常处理
+
+PAUSED
+订阅停用、授权撤销或配置不可用，待处理
+
+多 Worker 必须通过数据库级原子领取和唯一约束协调；不依赖进程内锁。HTTP 发送前沿用 mark_sending 独立提交。崩溃恢复须区分尚未进入发送阶段与可能已发送；后者进入 UNKNOWN，不自动重发。Delivery 状态是执行管道结果的投递视图，不另建幂等状态机；UNKNOWN 解除仍通过原有受控服务。明确失败仅在协议允许且满足重试策略时自动重试，默认人工处理；不保证外部系统 exactly-once。
+5. 服务接口（建议）
+register_event_type(definition)
+publish_event(event_type, business_key, source, scope, facts)
+trigger_delivery(event_id, subscription_id)
+dispatch_pending(limit)
+request_redelivery(delivery_id, reason)接口签名、原子领取机制及模型名称在 TV/TDD 确定。重发须校验权限、当前状态和幂等策略；已成功事件的再次发送需要明确用户确认及协议允许，UNKNOWN 仍须先核对证据。所有操作保留审计历史。
+6. 实际客户验证范围
+锦浪 API02/04/06/08/10 可作为事件驱动回传的参考实现：收货确认、入库完成、备货完成、发货完成、盘点完成。具体事件来源沿用客户批准的业务事实，不改变 Picking 或库存处理。首期完成六个 WMS 标准事件的发布与模拟投递验证，并选择一个真实客户场景验证人工触发与自动异步发送。不要求立即迁移锦浪生产代码或预开发其他客户协议。
+7. WorldDepot WMS 标准业务事件（本期预设）
+统一业务事件、统一技术组件、客户协议独立适配。以下六个事件由 WorldDepot 业务侧注册，不属于 Core 内置业务规则。事件编码沿用 v0.6 建议基线，具体模型字段及方法须在 TDD 中核对现有代码。
+业务
+事件名称
+Event Code
+发布时机
+权威事实来源
+
+入库
+收货确认
+inbound.received
+验货确认完成
+入库订单的实际收货确认记录
+
+入库
+入库完成
+inbound.completed
+实际上架完成
+已完成的 Incoming Picking 及实际明细
+
+出库
+备货完成
+outbound.prepared
+拣货及查验完成
+出库订单的备货确认及关联实际作业记录
+
+出库
+发货完成
+outbound.shipped
+实际离仓确认
+出库订单离仓事实及关联实际作业记录
+
+移库
+移库完成
+transfer.completed
+实际移库确认完成
+已完成移库单及实际来源/目标货位、托盘和产品明细
+
+盘点
+盘点完成
+stocktake.completed
+实盘结果确认完成
+已保存并确认的实盘结果及关联盘点单
+
+入库内部保留验货、上架两个节点；出库内部保留拣货下架、查验拣货、离仓三个节点，必要时增加再包装。对外两个出库事件不合并内部节点，也不强制新增第三个通知。现有客户的具体作业路线及事实来源按已批准业务规范适配，不能因发布事件创建额外 Picking、库存移动或重复扣减。盘点通知不等于库存调整；移库通知不改变托盘货龄。预报、计划、实际作业及库存台账不得互相替代。
+8. 业务事件身份及事实快照
+• 收货、备货、离仓事件以对应订单实际确认事件为身份；上架以实际完成 Picking 为身份；移库以实际完成移库单为身份；盘点以已确认实盘结果为身份。具体稳定键、分批粒度及生命周期在 TDD 按现有业务记录确认，不假定所有客户均为一步作业。
+• 事件保存业务来源、公司、货主、项目（适用时）、仓库（适用时）、发生时间、实际操作人及必要实绩快照；不把当前登录的后台调度用户当成业务操作人。
+• 实绩快照按事件需要保存实际数量、产品、SN、托盘、货位等，不要求每个事件都包含全部字段。客户 Handler 决定协议映射；不得为满足协议虚构 SN 或托盘。
+• 同一确认动作重复点击不产生第二个事件；取消后合法新生命周期、分批作业或更正是否产生新事件，由业务契约定义。历史事件不覆盖；本期不预设取消、更正等额外事件类型。
+• 事件与投递均不得反向改变业务状态。业务提交失败不得发送；远端失败不撤销已完成作业。
+9. 客户订阅与锦浪映射示例
+订阅至少包含事件类型、公司/货主及适用项目范围、API User、Outbound Endpoint、已注册 Handler、人工/自动触发方式及启停状态。默认不向任何客户发送，须显式启用订阅。订阅匹配和发送前授权均须检查；范围缺失不得退化为跨客户广播。
+标准事件
+Ginlong V3.2
+示例订阅
+
+inbound.received
+API02 收货确认
+是
+
+inbound.completed
+API04 入库完成
+是
+
+outbound.prepared
+API06 备货完成
+是
+
+outbound.shipped
+API08 发货完成
+是
+
+transfer.completed
+无对应接口
+否
+
+stocktake.completed
+API10 盘点完成
+是
+
+此表仅为现有协议映射参考，不代表已经配置生产订阅或批准自动发送。禾迈、晨阳、隆基等客户按实际协议选择事件，不预设其接口映射。客户 Handler 负责字段映射、响应解释及协议特有动作；Core 不识别客户名称。
+自动订阅在业务提交后进入待发送队列；人工订阅在业务提交时保留待触发投递（建议状态 WAITING_TRIGGER），经授权用户明确触发后进入 PENDING。调度器不领取 WAITING_TRIGGER。人工触发不重复确认业务事实；重发沿用原投递身份及固定 Payload，遵循现有幂等和 UNKNOWN 核对规则。订阅新增不自动补发历史事件。
+10. 模块依赖与业务接入
+WorldDepot WMS（六个业务事件及权威事实）
+        ↓ 显式发布
+WMS 标准业务集成层（注册、范围、事实快照）
+        ↓ Core 公开接口
+wd_api_integration_core（订阅、事件、投递、调度）
+        ↓ 已注册客户 Handler
+Outbound Pipeline → 客户 ERP / WMS / TMS建议采用薄接入模块 wd_wms_integration，依赖 worlddepot 和 wd_api_integration_core，避免 WorldDepot 基础安装强制依赖 Core；该名称及实际挂接方式在 TDD 确认。接入层实现六个标准事件注册与发布、六个标准入站业务服务及默认协议，不建立第二套业务模型、日志、订阅或调度机制。客户模块依赖所需接入层和 Core，注册协议 Handler。Core 单独安装时不加载 WMS 事件，不依赖任何客户模块。无订阅时不产生外部请求；原业务流程继续正常执行。
+5. Configuration 设计
+1. 配置原则
+JSON 仍是协议和技术规则的唯一权威来源。
+配置内容包括：
+• Endpoint、URL、HTTP Method、Direction。
+• 认证与 Token 规则。
+• Required、Type、Nullable。
+• Inbound / Outbound 幂等策略。
+• Rate Limit。
+• Timeout 和 Retry。
+• Error Mapping。
+• Log Masking。
+• Webhook Event Type / Handler 注册契约及允许的触发、投递策略。
+不包含客户业务映射、库存操作或业务状态机。
+2. 配置加载
+3. 启动时加载 JSON。
+4. 使用 JSON Schema 校验。
+5. 校验失败时阻止受影响的 Endpoint 启用。
+6. 支持环境覆盖。
+7. 凭证通过安全引用加载，不存放在普通 JSON 文件中。
+8. 运行期 Core 读取已加载规则对象，不直接读取配置文件。
+9. 配置变更需要明确的重新加载及生效机制。
+保留 v0.4 的 onTimeout: mark_unknown 限制，以及 Outbound unknownResolution 的 manual / query_api 配置语义。
+10. 配置与后台界面的边界
+本期不提供可视化 JSON 编辑器。
+后台提供只读配置视图，展示：
+• Endpoint 名称及方向。
+• HTTP Method 和 Path。
+• 生效状态。
+• 配置来源。
+• 配置指纹。
+• 最近加载时间。
+• Schema 校验结果。
+API User 凭证和 Endpoint 账号授权属于运行管理数据，可通过 Odoo 后台维护；协议规则仍以 JSON 为准。
+6. Business Handler
+Business Handler 由每个客户项目独立实现。
+职责：
+1. 客户协议与内部数据映射。
+2. 优先调用 WMS 标准业务服务；客户特有业务通过受控扩展复用现有 ORM 方法。
+3. 客户业务规则。
+4. 响应数据构造。
+5. 业务错误返回。
+6. 注册客户协议 Handler，构造可追溯的事件 Payload；解析客户特定回传结果。标准 WMS 事件由业务接入层注册，不由每个客户重复定义。
+约束：
+• 不侵入 Core 内部实现。
+• 不要求使用统一业务模型。
+• 不提前建立通用字段映射引擎。
+• 不在 Core 中加入客户名称或业务条件分支。
+• 客户业务表单、业务按钮及业务流程界面由客户模块负责。
+1. WMS 标准入站业务服务
+本版定义六类业务能力，而不是要求所有客户采用同一种外部协议。标准业务服务位于 wd_wms_integration，不进入 Core。BeeSmart 默认协议是可直接使用的首个 Adapter；锦浪等客户可保留自己的路由、字段、动作及响应格式，映射至同一业务服务。
+编号
+业务服务标识
+最小能力
+权威业务记录
+
+IN01
+inbound.order
+创建、修改、取消入库预报
+WorldDepot 入库订单及明细
+
+IN02
+outbound.order
+创建、修改、取消出库指令
+WorldDepot 出库订单及明细
+
+IN03
+transfer.order
+创建、修改、取消移库指令
+现有移库业务单据；实际模型待核对
+
+IN04
+stocktake.order
+创建、修改、取消盘点指令
+WorldDepot 盘点订单及范围
+
+IN05
+product.master
+新增或更新货主产品
+现有产品模板、货主产品变体
+
+IN06
+inventory.query
+查询货主、仓库、产品物理库存
+Odoo stock.quant 及现有库存查询服务
+
+2. 最小业务字段与默认协议
+下表为逻辑字段建议，不是已冻结的 JSON Schema 或 Odoo 字段名。TDD 应核对现有模型、必填字段、默认值和实际业务入口，不为统一协议新增无必要字段。
+服务
+最小输入
+按需扩展
+
+IN01
+货主、客户订单号、仓库、产品及数量
+托盘、SN、批次、保质期、预计到货时间
+
+IN02
+货主、客户订单号、仓库、收货方、产品及数量
+指定托盘/SN/批次、配送信息
+
+IN03
+货主、客户订单号、源及目标位置范围、产品及数量
+托盘、指定货位；跨仓业务另按实际模型适配
+
+IN04
+货主、客户订单号、仓库、盘点范围
+产品、库位、托盘及指定盘点对象
+
+IN05
+货主、产品编码、名称、计量单位、追踪方式
+规格、重量、尺寸、客户属性
+
+IN06
+货主、仓库；可选产品条件
+托盘、批次、SN 等实际需要的查询维度
+
+建议默认协议采用 JSON、POST、版本化路由（例如 /api/wms/v1/inbound/order，其余路径在 TDD 确定），订单动作采用 create/update/cancel，产品采用 upsert，库存查询不要求 action。取消请求只要求定位业务对象所需字段；不得强制提交完整产品明细。成功响应返回业务标识或查询结果，错误复用 Core 统一结构；客户 Adapter 可转换为其协议格式。字段类型、精度、nullable、长度及嵌套规则由 JSON Configuration 定义。默认协议的实际路由和完整字段表在 TDD 冻结，并提供对外接口文档和请求示例。
+3. 业务生命周期与库存边界
+• 四类订单接口只接收业务指令，不确认仓库实绩，不直接写入库存，不自动发布完成事件。是否建立待执行作业单据遵循现有业务方法，不新增额外 Picking 或库存移动。
+• 订单修改、取消须服从现有业务状态和权限；不允许覆盖已完成作业事实。客户协议可将修改映射为合法更新或取消后重建，不强制所有客户采用同一种动作语义。
+• 业务键建议按公司、货主、业务类型及客户订单号确定，并核对项目范围与现有唯一键；客户既有全局唯一键不得被放宽。重复创建、取消后合法重建、并发及失败回滚须验证。技术幂等记录不替代业务生命周期判断。
+• 产品维护按货主和产品编码识别产品，复用现有共享模板及货主变体规则；共享属性冲突不得部分提交。追踪方式变更须遵循现有库存业务约束。
+• 库存查询只读，默认返回物理库存而非扣减预留后的可用量；按授权公司、货主、仓库隔离。其他库存口径必须明确命名，不混用。查询不创建持久化业务幂等记录。
+• 移库最小范围优先复用现有库内移位能力；跨仓转移与库内移位不是同一库存操作，跨仓路线及指令模型未核实前不承诺通用支持，不为此新建订单模型。
+• 盘点指令不等于实盘结果，盘点完成通知不等于库存调整。
+4. 客户协议适配与扩展
+BeeSmart 默认 API / 客户专属 API
+  → Core Inbound Pipeline（认证、授权、限流、协议校验、幂等）
+  → Adapter（协议映射、客户特有规则）
+  → WMS 标准业务服务
+  → WorldDepot / Odoo stock 权威业务方法
+  → Adapter 响应映射 → Core Log / Error标准能力
+锦浪 V3.2 对应
+
+inbound.order
+API01
+
+outbound.order
+API03
+
+transfer.order
+无对应接口
+
+stocktake.order
+API05
+
+product.master
+API07
+
+inventory.query
+API09
+
+客户扩展优先采用独立 Adapter、继承或明确的服务扩展点；协议字段映射、客户特有必填条件、响应格式留在客户模块。已证明属于多个客户的共性能力才提取至标准业务服务。不得在 Core 或标准服务中按客户名称分支，不强制改造正在部署或已上线的接口。锦浪、禾迈、晨阳等现有实现是提取依据，具体复用范围须经源码审查。
+5. 双向标准业务集成层
+wd_wms_integration 同时提供六个入站服务和第4章六个出站事件；依赖 worlddepot 与 wd_api_integration_core。WorldDepot 基础安装不反向依赖集成模块。标准服务与事件共用业务事实，但入站订单成功不意味着对应出站完成事件已经发生。默认协议与客户协议均通过 Core 注册 Endpoint，复用统一日志、权限和异常管理，不另建管理平台。
+7. Odoo Backend UI 设计
+1. 设计原则
+本期采用 Odoo 18 CE 原生后台界面。
+优先使用：
+• List View
+• Form View
+• Search View
+• Kanban View
+• Graph / Pivot View（统计需要时）
+• 标准菜单、Action、ACL 和 Record Rules
+不开发独立前端应用，不引入额外 UI 框架。
+管理界面必须能够支持日常 API 运维，不依赖开发人员直接操作数据库。
+2. 菜单结构
+API Integration
+│
+├── Dashboard
+│
+├── API Management
+│   ├── API Users
+│   ├── Endpoints
+│   └── Configuration Status
+│
+├── Webhooks
+│   ├── Event Types
+│   ├── Subscriptions
+│   ├── Event Records
+│   └── Deliveries
+│
+├── Operations
+│   ├── API Logs
+│   ├── Idempotency Records
+│   └── Exceptions
+│
+└── Settings
+└── General Settings所有菜单由 Core 模块提供。
+客户项目可以增加自己的业务菜单，但不改变 Core 菜单结构。
+3. Dashboard
+目标： 让管理员快速了解 API 运行情况。
+Dashboard 展示调用总量、成功率、失败量、UNKNOWN 和待投递数量，以及调用趋势。
+功能要求：
+4. 展示 API 调用总量、成功率、失败量和待处理异常数。
+5. 支持今天、最近 7 天、最近 30 天的时间筛选。
+6. 支持按 API User、Endpoint、Direction 筛选。
+7. 点击统计结果可进入对应日志或异常列表。
+8. 统计使用现有日志数据，不额外建设独立统计数据平台。
+9. API Users 管理
+管理员可以通过 Odoo Form View 创建和维护 API 账号。
+字段
+说明
+Name
+API 账号名称
+Code
+唯一账号编码
+Direction
+Inbound / Outbound / Both
+Active
+是否启用
+Auth Type
+认证方式
+Credential
+安全凭证引用
+Allowed Endpoints
+授权 Endpoint
+Last Used
+最近调用时间
+Notes
+备注
+界面功能：
+• 创建和编辑账号。
+• 启用、停用账号。
+• 配置 Endpoint 授权。
+• 创建及轮换凭证。
+• 查看最近调用日志。
+• 查看账号关联异常。
+凭证只在生成时按安全策略提供必要的复制机会，不支持从后台重新读取已保存的明文。
+API User 与 Odoo res.users 不要求一一对应。
+10. Endpoint Registry
+目标： 管理员可以查看当前系统支持哪些 API。
+字段
+说明
+Endpoint
+接口名称
+Direction
+Inbound / Outbound
+Method
+GET / POST / PUT / DELETE 等
+Path
+接口路径
+Auth
+认证方式
+Configuration
+配置来源
+Status
+当前生效状态
+Handler
+已注册的处理器标识
+Endpoint Registry 从已加载配置及 Handler 注册信息生成或同步，不建立第二套独立协议规则。
+管理员可以查看接口详情和授权账号。
+本期不允许通过界面修改 Method、Path、字段校验和幂等协议规则。
+11. Configuration Status
+提供配置状态查询：
+• 配置文件标识。
+• 配置指纹。
+• 加载时间。
+• Schema 校验状态。
+• 校验错误详情。
+• 已加载 Endpoint 数量。
+配置生效以系统实际加载的规则对象为准。
+管理员可查看校验失败原因；重新加载配置是否开放为后台操作，由 TV 验证多 Worker 一致性后确定。本期允许通过受控服务重启完成配置加载，不强制开发热更新。
+12. API Logs
+采用 Odoo 原生 List、Form、Search View。
+列表主要字段：
+字段
+说明
+Time
+调用时间
+Trace ID
+请求标识
+API User
+调用账号
+Endpoint
+接口
+Direction
+方向
+Duration
+耗时
+HTTP Status
+HTTP 状态
+Result
+处理结果
+Error Code
+错误码
+搜索条件包括时间、账号、接口、方向、结果和 traceId。
+Form View 展示脱敏请求、脱敏响应、错误详情、关联幂等记录及处理历史。
+日志原则上不可修改。不得通过删除或编辑日志掩盖原始执行结果。
+13. Idempotency Records
+提供幂等记录查询界面。
+主要字段：
+• Scope
+• Direction
+• Idempotency Key
+• Fingerprint
+• Status
+• API User
+• Endpoint
+• Created At
+• Updated At
+• Related Trace ID
+支持按状态筛选，尤其是：
+• IN_PROGRESS
+• FAILED_RETRYABLE
+• FAILED_FINAL
+• UNKNOWN
+• SENDING
+• ACK_SUCCEEDED
+• ACK_FAILED
+普通运维用户只能查看授权范围内的记录。
+幂等状态不允许直接在 Form View 中编辑。
+14. Exceptions 异常处理
+异常界面重点处理需要人工介入的 API 运行问题。
+异常来源包括：
+• Inbound 事务结果不确定。
+• Outbound 请求结果不确定。
+• Token 持续获取失败。
+• 配置加载失败。
+• 其他需要运维人员介入的问题。
+其中，UNKNOWN 是本期必须形成闭环的异常类型。
+UNKNOWN 人工处理流程
+UNKNOWN
+↓
+运维人员打开异常
+↓
+查看 API 日志、幂等记录及关联业务信息
+↓
+核对实际执行结果
+↓
+录入处理结论及证据
+↓
+提交受控状态转换
+↓
+系统重新验证状态及权限
+↓
+更新幂等状态
+↓
+记录处理历史人工处理结论至少支持：
+结论
+处理方式
+已确认成功
+记录成功证据，转成功终态
+已确认失败
+根据失败性质转相应失败终态
+仍无法确认
+保持 UNKNOWN，记录核对结果
+只有明确证明业务未执行、且满足幂等策略时，才能允许后续重新执行。
+人工确认不是直接覆盖状态，更不是无条件授权重试。
+处理记录包含：
+• 操作人。
+• 操作时间。
+• 原状态。
+• 新状态。
+• 处理结论。
+• 证据或备注。
+• 关联 traceId。
+状态转换必须验证当前数据库状态，防止两个管理员同时处理造成冲突。
+1. Webhooks 管理
+Event Types 展示已注册事件及来源契约，只读；Subscriptions 支持管理员创建、启停、选择授权账号、Endpoint、业务范围和触发方式。Event Records 展示事件来源、发生时间及关联投递；Deliveries 展示待发送、处理中、成功、失败、UNKNOWN、暂停状态，并可进入现有 API Log、Idempotency 和 Exceptions。运维人员仅能在授权范围内执行人工触发或受控重发；不允许直接编辑事件事实、Payload 或投递状态。Dashboard 增加待发送及异常投递数量，复用现有数据统计。
+六个 WMS 标准事件在 Event Types 中只读展示；Subscriptions 支持按公司、货主、项目及事件筛选和配置；Event Records / Deliveries 展示来源单据、触发方式、WAITING_TRIGGER 及发送状态。授权业务用户可在来源业务界面触发本客户投递，不因此获得全局 API 运维权限。
+8. 用户角色与权限
+1. 角色定义
+本期设置两个后台角色。
+API Administrator
+负责 API 账号、Endpoint 授权、配置状态、日志及异常管理。
+API Operator
+负责运行监控、日志查询及授权范围内的异常处理。
+普通 Odoo 业务用户不自动获得 API Integration 后台访问权限。
+2. 权限矩阵
+功能
+Administrator
+Operator
+Dashboard
+全部
+授权范围
+API User 创建及维护
+允许
+禁止
+凭证轮换
+允许
+禁止
+Endpoint 授权
+允许
+禁止
+Endpoint 查询
+允许
+只读
+Configuration Status
+允许
+只读
+API Logs
+全部只读
+授权范围只读
+Idempotency Records
+全部只读
+授权范围只读
+UNKNOWN 处理
+允许
+按授权允许
+幂等状态直接编辑
+禁止
+禁止
+Webhook 订阅管理：Administrator 允许，Operator 只读授权范围。
+事件及投递查询：两角色均按授权范围只读。
+人工触发/重发：两角色均须具备相应操作权限及业务范围授权。
+3. 权限实现
+使用 Odoo 原生：
+• res.groups
+• ir.model.access.csv
+• ir.rule
+• 后端服务方法权限校验
+界面隐藏按钮不能替代服务端权限检查。
+所有异常处理操作必须在服务端再次验证操作人权限及记录状态。
+9. Odoo 数据模型与模块组织
+1. 核心数据模型
+建议采用以下通用模型，最终名称在 TDD 阶段确认。
+模型
+职责
+api.integration.user
+API 账号及授权
+api.integration.endpoint
+Endpoint 注册与配置状态
+api.integration.log
+API 请求响应日志
+api.integration.idempotency
+幂等记录与状态
+api.integration.exception
+待处理异常
+api.integration.exception.history
+人工处理历史
+Webhook 建议模型：
+模型
+职责
+
+api.integration.webhook.event.type
+已注册事件类型
+
+api.integration.webhook.subscription
+事件与授权目标的订阅关系
+
+api.integration.webhook.event
+已提交业务事件及事实快照
+
+api.integration.webhook.delivery
+每个订阅的持久化投递任务及结果关联
+
+复用现有日志、幂等和异常历史模型，不另建重复审计体系。事件和投递保留期限由运维策略管理，未完成及 UNKNOWN 不得被常规清理任务删除。
+Token 缓存、凭证存储和配置加载状态可根据技术验证结果采用适当的 Odoo 模型或服务存储，不强制每项能力都建立独立业务表。
+2. 模块结构
+wd_api_integration_core/
+├── manifest.py
+├── models/
+│   ├── api_user.py
+│   ├── api_endpoint.py
+│   ├── api_log.py
+│   ├── api_idempotency.py
+│   ├── api_exception.py
+│   └── webhook.py
+├── services/
+│   ├── api_user.py
+│   ├── token.py
+│   ├── logger.py
+│   ├── error.py
+│   ├── required_validator.py
+│   ├── type_validator.py
+│   ├── idempotency.py
+│   ├── rate_limiter.py
+│   ├── pipeline.py
+│   └── webhook.py
+├── controllers/
+├── config/
+├── views/
+│   ├── api_dashboard_views.xml
+│   ├── api_user_views.xml
+│   ├── api_endpoint_views.xml
+│   ├── api_log_views.xml
+│   ├── api_idempotency_views.xml
+│   ├── api_exception_views.xml
+│   ├── webhook_views.xml
+│   └── menus.xml
+├── security/
+├── data/
+└── tests/
+customer_api_integration/
+├── manifest.py
+├── handlers/
+├── controllers/
+├── config/
+├── views/
+└── tests/
+Management UI 和 Operations UI 属于 Core 模块的管理与运维能力，不作为新增的业务组件。
+WMS 接入层建议独立模块 wd_wms_integration（名称待 TDD 确认），包含标准入站服务、默认协议路由及配置、事件注册、业务方法扩展、事实快照及双向集成测试；不新增 Core 持久化模型。
+10. API 请求执行管道
+1. Inbound
+HTTP Request
+↓
+Trace ID
+↓
+Authentication
+↓
+Endpoint Authorization
+↓
+Rate Limiter
+↓
+Required Validator
+↓
+Type Validator
+↓
+Idempotency.begin_inbound()
+↓
+Business Handler
+↓
+业务事务 + 幂等最终状态
+├── 成功提交 → SUCCEEDED
+├── 明确失败 → 对应失败状态
+├── 明确回滚 → reconcile_after_rollback()
+└── 状态不确定 → UNKNOWN
+↓
+Response / Error / Log
+1. Outbound
+Business Handler
+↓
+Trace ID
+↓
+Required / Type Validator
+↓
+Idempotency.begin_outbound()
+↓
+Rate Limiter / Token / Authentication
+↓
+Idempotency.mark_sending()
+↓
+HTTP Client
+├── 成功响应 → ACK_SUCCEEDED
+├── 明确失败 → ACK_FAILED
+└── 结果不确定 → UNKNOWN
+↓
+Response / Error / Logmark_sending() 必须在实际 HTTP 发送前独立提交。限流等待和 Token 获取不应被错误记录为已经进入发送阶段。
+两种方向均保留 v0.4 的事务、幂等、超时和错误处理约束。
+2. Webhook
+业务模块显式发布事件 → 原子持久化 → 后台领取 Delivery → 校验订阅、授权及配置 → Handler 构造/读取固定 Payload → Outbound Pipeline → 同步投递结果与现有日志、幂等及异常记录。人工触发使用同一管道。普通 Outbound 不要求经过 Webhook。
+11. 安全设计
+1. 网络安全
+网络 IP 白名单由防火墙及网络基础设施管理。
+Core 不实现 IP 白名单功能。
+2. 应用安全
+Core 负责：
+3. API 身份认证。
+4. Endpoint 授权。
+5. 凭证安全管理。
+6. Token 生命周期管理。
+7. 日志敏感信息脱敏。
+8. 请求大小及解析安全约束。
+9. Odoo 后台管理操作权限校验。
+10. 异常状态转换的并发及权限控制。
+11. Webhook 目标仅允许使用已注册并授权的 Endpoint，不接受业务报文指定任意 URL；环境覆盖及目标变更须受控。
+12. 事件快照及投递 Payload 按业务权限隔离，凭证不得进入快照；后台展示沿用日志脱敏规则。
+13. 数据隔离
+API User 提供多账号身份隔离。
+业务数据访问仍由 Odoo 权限和 Business Handler 负责。
+不得因为使用同一个 Core，就默认允许不同客户账号访问彼此的业务数据。
+12. 测试与验收
+1. Core 测试
+保留 v0.4 的八大组件单元测试、双向管道测试、事务一致性测试、并发测试及 CI 解耦门禁。
+2. 新增 UI 测试
+功能
+验收要求
+API User
+创建、修改、停用、授权正常
+Credential
+轮换成功，不泄露明文
+Endpoint
+正确显示已加载接口
+Configuration
+能查看生效配置及错误
+Dashboard
+统计与日志数据一致
+API Logs
+查询、筛选、详情正常
+Idempotency
+状态正确显示，不可直接修改
+Exceptions
+UNKNOWN 可人工核对及受控处理
+ACL
+不同角色访问权限正确
+并发处理
+重复提交异常处理不会产生冲突结果
+3. UNKNOWN E2E 验收
+必须验证：
+4. 模拟 Outbound 超时产生 UNKNOWN。
+5. 运维用户在异常列表找到记录。
+6. 打开日志及关联幂等记录。
+7. 输入核对结果及证据。
+8. 提交处理。
+9. 系统校验权限及状态。
+10. 更新最终状态。
+11. 保存完整处理历史。
+12. 重复提交不能产生第二次业务执行。
+1. Webhook 验收
+• 业务提交产生唯一事件及对应投递，回滚不产生可发送任务。
+• 人工与自动触发复用同一执行管道；自动通知不阻塞业务界面等待外部 HTTP。
+• 同一事件多订阅独立投递，货主/账号范围正确隔离；重复发布、并发领取不重复发送。
+• 延迟发送和重发保持历史事实与 Payload；订阅停用、授权撤销及配置变更不导致误投。
+• 模拟发送前崩溃、发送后超时、明确失败和成功，验证恢复及 UNKNOWN 处理；不得自动重发 UNKNOWN。
+• 后台可查询事件、投递、日志和异常，权限及受控操作有效。
+• 使用真实客户场景完成端到端验证，区分 Mock、真实测试端点和生产结果。
+2. 六个 WMS 事件验收
+事件
+必须验证的业务事实
+
+inbound.received
+收货确认产生事件，不提前增加库存
+
+inbound.completed
+实际上架完成产生事件，实绩与 Picking 一致
+
+outbound.prepared
+拣货及查验完成产生事件，不提前确认离仓
+
+outbound.shipped
+离仓确认产生事件，不重复扣减库存
+
+transfer.completed
+实际移库完成产生事件，来源/目标及托盘正确，货龄不重置
+
+stocktake.completed
+实盘确认产生事件，不以计划或库存推算实绩，不额外调整库存
+
+完整模拟主链使用同一货主、项目、仓库及连续作业数据，覆盖收货→上架→移库→备货→离仓→实盘，另验证整托/拆托及 SN/非 SN。验证六事件注册、无订阅、人工待触发、自动投递、多客户隔离、重复确认、回滚、历史快照及 UNKNOWN；每个事件至少有一次实际业务入口到 Mock HTTP 的证据。真实客户联调仅覆盖其实际订阅协议，不能将 Mock 成功视为真实联调。无需为每个中间 CC 单独安排完整人工 HVR。
+1. 人工验收原则
+中间 CC 主要依赖自动化及组件集成测试。
+最终集成 CC 使用真实 Odoo 后台完成管理员和运维用户的人工 E2E 验收。
+3. 六个标准入站服务验收
+服务
+必须验证
+
+IN01
+创建、修改、取消及合法重建；预报不增加库存
+
+IN02
+创建、修改、取消；指令不提前扣减库存
+
+IN03
+现有移库指令入口、来源目标范围及取消；指令不提前移位
+
+IN04
+盘点范围及生命周期；指令不生成虚假实盘
+
+IN05
+新增、更新、跨货主同编码及共享属性冲突
+
+IN06
+物理库存口径、授权范围、查询前后无业务写入
+
+六类默认协议均通过真实 Odoo HTTP 路由验证；客户 Adapter 至少验证一个实际客户的协议映射与业务服务复用。共同覆盖字段校验、授权隔离、业务键、重复请求、事务回滚、日志及响应。完整模拟链以同一货主、项目、仓库和连续数据执行：产品维护→初始库存查询→入库指令→收货及上架→移库指令及完成→出库指令→备货及离仓→盘点指令及实盘→最终库存查询。六个事件均验证实际投递，真实客户仅验证其支持的接口。测试数据不通过直接修改库存构造实绩；Mock 必须严格校验协议，不替代真实联调。
+13. TV 技术验证
+正式开发前重点验证：
+编号
+验证项目
+TV-01
+Odoo 独立事务、业务回滚及 reconcile
+TV-02
+PostgreSQL 并发幂等及唯一约束
+TV-03
+Outbound 发送前状态提交及 UNKNOWN
+TV-04
+ir.cron 多 Worker 并发扫描
+TV-05
+Token 并发刷新与部署一致性
+TV-06
+Odoo ACL、Record Rules 及异常处理服务权限
+TV-07
+JSON 配置加载与 Endpoint Registry 同步
+TV-08：Webhook 事务内事件持久化、回滚、异步调度、多 Worker 领取、崩溃恢复及 UNKNOWN 关联；同时核对六个现有 WMS 业务确认入口、事实来源和挂接方式，不提前重写业务流程。
+TV-07 同时核对六类默认协议的 Endpoint 注册与客户 Adapter 复用；TV-08 同时核对六类入站服务对应现有模型、业务方法、生命周期及移库范围。无需另立 TV。
+TV 重点验证高风险技术机制，不要求提前完成全部后台界面。
+14. Implementation Plan 建议
+阶段
+工作内容
+验收方式
+TV
+事务、幂等、并发、权限、配置加载验证
+TV 报告
+CC-01
+模块骨架、Configuration、API User、Token
+自动化测试
+CC-02
+Required Validator、Type Validator、Error
+单元测试
+CC-03
+Log、Idempotency、Rate Limiter
+单元及并发测试
+CC-04
+Inbound / Outbound Pipeline + Webhook Service（事件、订阅、持久化、调度）
+集成测试
+CC-05
+API User、Endpoint、Configuration、Webhook 订阅管理界面
+UI 自动化测试
+CC-06
+Dashboard、Logs、Idempotency、Exceptions、Webhook 事件及投递运维界面
+UI 自动化测试
+CC-07
+六个 WMS 标准入站服务、默认协议及六个标准事件接入；首个客户 Business Handler 集成
+十二类双向能力模拟集成测试及真实客户 API 集成测试
+CC-08
+完整 E2E、人工验收、解耦检查及 CI 门禁
+最终验收
+此表是技术方案阶段的建议划分。正式 CC 边界在 TDD 冻结后确定。
+15. 解耦验收标准
+Core 必须满足：
+1. 不包含具体客户的业务模型、字段或规则。
+2. 不包含客户特定 URL 和业务错误码。
+3. 不存在按客户名称执行的业务条件分支。
+4. 不依赖客户模块即可安装及执行 Core 单元测试。
+5. UI 不依赖客户 Business Handler。
+6. Endpoint Registry 不固化客户接口。
+7. 新客户可以通过独立 Configuration 和 Handler 接入。
+8. CI 必须通过无客户依赖测试和解耦检查。
+9. Webhook 不固化客户事件类型、业务模型、字段映射或 URL；不重复实现 Outbound Pipeline。
+10. 六个 WMS 标准事件只在业务接入层注册；Core 独立安装不依赖 WorldDepot；客户 Handler 不重复实现事件发布。
+11. 六个标准入站服务及默认协议仅位于 WMS 集成层；客户协议差异不污染 Core 或标准服务。
+12. 不新增重复订单、产品或库存模型；标准服务复用现有业务方法。
+16. 风险与控制
+风险
+控制措施
+Core 过度抽象
+首个客户驱动，不提前泛化
+UI 扩大开发范围
+优先使用 Odoo 原生 View
+JSON 与后台配置不一致
+JSON 作为协议规则唯一来源
+凭证泄露
+安全存储、受控轮换、禁止明文回显
+UNKNOWN 被误操作重试
+受控状态转换、权限校验、处理证据
+多用户同时处理异常
+数据库状态检查及并发控制
+日志包含敏感信息
+脱敏及访问权限
+多 Worker 状态不一致
+PostgreSQL 或共享机制协调
+Core 产生客户耦合
+CI 解耦门禁
+后台权限被绕过
+服务端 ACL 及业务权限校验
+Webhook 事件丢失或提前发送：业务事务内持久化，提交后调度。
+Webhook 重复投递或跨客户误投：稳定事件身份、订阅唯一约束、数据库领取及授权范围校验。
+历史 Payload 漂移：保存事实快照、固定报文及配置版本，不静默切换目标。
+六事件触发过早或重复：核对业务确认节点、稳定身份及实际库存副作用；不得通过增加作业步骤解决接口问题。
+补充风险：过度标准化客户业务、移库范围混淆、默认协议与客户协议双重校验冲突。控制：最小共性字段、先审查现有模型、协议校验与业务校验分层、真实差异驱动扩展。
+17. 后续演进
+本期完成后，Core 继续服务首个客户项目，不立即发布独立 SDK。
+第二个客户项目启动时：
+1. 检查 Core 是否存在隐式客户耦合。
+2. 根据真实差异进行必要解耦。
+3. 固化稳定的服务接口及配置契约。
+4. 建立独立版本基线。
+5. 再考虑正式发布 core@1.0.0。
+不提前开发独立管理平台或复杂配置引擎。
+18. 技术方案结论
+General API Integration Framework v0.7 采用：
+八大 API Core 组件 + Inbound/Outbound Pipeline + Webhook Service + JSON Configuration + 独立 Business Handler + Odoo Backend UI + WMS 标准业务集成层。
+在 v0.6 完整后台管理、运行维护及六个 Webhook 事件基础上，本版增加六个标准入站服务和默认协议：
+• 管理员能够管理 API 账号、凭证、Endpoint 授权及配置状态。
+• 运维用户能够查看 API 调用、日志、幂等记录和异常。
+• UNKNOWN 能够通过后台完成人工核对、受控处理和审计留痕。
+• 客户业务逻辑仍独立于 Core，不因增加界面而破坏解耦。
+• Webhook 支持人工和自动触发、事务一致的事件持久化、异步投递及统一异常处理。
+• WorldDepot 业务接入层预设入库两个、出库两个、移库一个、盘点一个标准事件；客户按需订阅。
+• 六个标准入站服务及默认协议可用，客户可直接接入或通过独立 Adapter 适配。
+• 技术能力统一、业务服务标准化、客户协议个性化。
+本期交付标准为：六个标准入站服务及六个标准事件完成模拟集成验证、八大组件通过自动化测试、Inbound/Outbound 管道可靠运行、Webhook 可靠运行、后台管理与运维功能可用、首个客户真实集成成功、最终 E2E 验收通过。
