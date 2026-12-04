@@ -5,6 +5,7 @@ from pathlib import Path
 
 from odoo import api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
+from odoo.modules.module import get_module_path
 
 
 _logger = logging.getLogger(__name__)
@@ -37,7 +38,7 @@ class ApiCoreConfiguration(models.AbstractModel):
         return Path(__file__).resolve().parents[1] / "config" / filename
 
     @api.model
-    def _read_validated_configuration(self):
+    def _read_validated_configuration(self, provider_module_names=None):
         """读取并校验基础 Registry 配置，返回配置字典和稳定指纹。
 
         本阶段只校验 Endpoint/Event 注册所需的基础结构，不提前定义后续
@@ -53,6 +54,7 @@ class ApiCoreConfiguration(models.AbstractModel):
                 _("API Registry JSON 配置无法读取或解析，请检查配置文件。")
             ) from exc
 
+        config = self._merge_registry_providers(config, provider_module_names=provider_module_names)
         self._validate_registry_configuration(config)
         canonical = json.dumps(config, ensure_ascii=False, sort_keys=True, separators=(",", ":"))
         fingerprint = hashlib.sha256(canonical.encode("utf-8")).hexdigest()
@@ -163,6 +165,7 @@ class ApiCoreConfiguration(models.AbstractModel):
                 _("API Core %(name)s JSON 配置无法读取或解析。") % {"name": config_name}
             ) from exc
 
+        config = self._merge_component_providers(config_name, config)
         if config_name == "field_rules":
             self._validate_field_rules_configuration(config)
         elif config_name == "errors":
@@ -171,6 +174,122 @@ class ApiCoreConfiguration(models.AbstractModel):
             self._validate_idempotency_configuration(config)
         elif config_name == "rate_limit_rules":
             self._validate_rate_limit_configuration(config)
+        return config
+
+    @api.model
+    def _get_provider_configuration_paths(self, config_name, provider_module_names=None):
+        """发现已安装业务模块通过约定目录提供的 Core 配置片段。
+
+        Core 只读取通用 JSON 结构，不知道提供方的业务模型或接口语义；Core 单独安装时
+        仅返回 Core 自身配置。将待安装/待升级模块也纳入发现范围，确保模块升级期间
+        Core 先于业务模块加载时仍可同步本次发布的配置片段。
+        """
+        filenames = {
+            "registry": "registry.json",
+            "field_rules": "field_rules.json",
+            "errors": "errors.json",
+            "idempotency_rules": "idempotency_rules.json",
+            "rate_limit_rules": "rate_limit_rules.json",
+        }
+        filename = filenames.get(config_name)
+        if not filename:
+            raise ValidationError(_("未知的 API Core 配置类型：%(name)s。") % {"name": config_name})
+        installed_modules = self.env["ir.module.module"].sudo().search(
+            [("state", "in", ("installed", "to install", "to upgrade"))], order="name",
+        ).mapped("name")
+        # 模块迁移钩子可能早于状态切换为 installed；调用方可显式声明当前发布方。
+        module_names = list(dict.fromkeys(installed_modules + list(provider_module_names or [])))
+        provider_paths = []
+        for module_name in module_names:
+            module_path = get_module_path(module_name)
+            if not module_path:
+                continue
+            candidate = Path(module_path) / "config" / "api_core" / filename
+            if candidate.is_file():
+                provider_paths.append((module_name, candidate))
+        return provider_paths
+
+    @api.model
+    def _read_provider_fragment(self, module_name, path):
+        """解析一个业务模块提供的静态 JSON 片段并返回原始字典。"""
+        try:
+            fragment = json.loads(path.read_text(encoding="utf-8"))
+        except (OSError, UnicodeError, json.JSONDecodeError) as exc:
+            _logger.error("API Core provider JSON cannot be loaded: module=%s file=%s", module_name, path.name)
+            raise ValidationError(
+                _("模块 %(module)s 的 API Core 配置无法读取或解析。") % {"module": module_name}
+            ) from exc
+        if not isinstance(fragment, dict):
+            raise ValidationError(_("模块 %(module)s 的 API Core 配置顶层必须是对象。") % {
+                "module": module_name,
+            })
+        return fragment
+
+    @api.model
+    def _merge_registry_providers(self, base_config, provider_module_names=None):
+        """将已安装业务模块的 Endpoint/Event 声明合并后统一校验。"""
+        config = {key: list(value) if isinstance(value, list) else value for key, value in base_config.items()}
+        endpoint_codes = {item.get("code") for item in config.get("endpoints", []) if isinstance(item, dict)}
+        event_identities = {
+            (item.get("event_code"), item.get("schema_version"))
+            for item in config.get("event_types", []) if isinstance(item, dict)
+        }
+        for module_name, path in self._get_provider_configuration_paths(
+            "registry", provider_module_names=provider_module_names,
+        ):
+            fragment = self._read_provider_fragment(module_name, path)
+            if set(fragment) != {"schema_version", "endpoints", "event_types"}:
+                raise ValidationError(_("模块 %(module)s 的 Registry 片段结构无效。") % {"module": module_name})
+            if fragment.get("schema_version") != config.get("schema_version"):
+                raise ValidationError(_("模块 %(module)s 的 Registry schema_version 与 Core 不一致。") % {
+                    "module": module_name,
+                })
+            for endpoint in fragment.get("endpoints", []):
+                code = endpoint.get("code") if isinstance(endpoint, dict) else None
+                if code in endpoint_codes:
+                    raise ValidationError(_("Endpoint Code %(code)s 被多个配置来源重复声明。") % {"code": code})
+                endpoint_codes.add(code)
+                config["endpoints"].append(endpoint)
+            for event in fragment.get("event_types", []):
+                identity = (
+                    event.get("event_code"), event.get("schema_version"),
+                ) if isinstance(event, dict) else (None, None)
+                if identity in event_identities:
+                    raise ValidationError(_("Event Type %(code)s v%(version)s 被重复声明。") % {
+                        "code": identity[0], "version": identity[1],
+                    })
+                event_identities.add(identity)
+                config["event_types"].append(event)
+        return config
+
+    @api.model
+    def _merge_component_providers(self, config_name, base_config):
+        """合并业务模块独立维护的字段、幂等及其他 Core 组件规则。"""
+        config = dict(base_config)
+        merge_key = "errors" if config_name == "errors" else "endpoints"
+        current_values = dict(config.get(merge_key) or {})
+        for module_name, path in self._get_provider_configuration_paths(config_name):
+            fragment = self._read_provider_fragment(module_name, path)
+            if set(fragment) != {"schema_version", merge_key}:
+                raise ValidationError(_("模块 %(module)s 的 %(kind)s 配置片段结构无效。") % {
+                    "module": module_name, "kind": config_name,
+                })
+            if fragment.get("schema_version") != config.get("schema_version"):
+                raise ValidationError(_("模块 %(module)s 的 %(kind)s schema_version 与 Core 不一致。") % {
+                    "module": module_name, "kind": config_name,
+                })
+            additions = fragment.get(merge_key)
+            if not isinstance(additions, dict):
+                raise ValidationError(_("模块 %(module)s 的 %(kind)s 配置片段必须包含对象。") % {
+                    "module": module_name, "kind": config_name,
+                })
+            duplicate_keys = set(current_values).intersection(additions)
+            if duplicate_keys:
+                raise ValidationError(_("%(kind)s 配置键由多个来源重复声明：%(keys)s。") % {
+                    "kind": config_name, "keys": ", ".join(sorted(duplicate_keys)),
+                })
+            current_values.update(additions)
+        config[merge_key] = current_values
         return config
 
     @api.model
@@ -379,7 +498,7 @@ class ApiCoreConfiguration(models.AbstractModel):
         return True
 
     @api.model
-    def synchronize_registry(self):
+    def synchronize_registry(self, provider_module_names=None):
         """将 JSON 协议定义同步到 Registry，保留独立运行管理数据。
 
         协议元数据只由本方法的受控超级用户写入；Endpoint/Event 的 active、
@@ -388,7 +507,7 @@ class ApiCoreConfiguration(models.AbstractModel):
         if not self.env.su and not self.env.user.has_group("base.group_system"):
             raise AccessError(_("只有系统管理员可以同步 API Registry 配置。"))
 
-        config, fingerprint = self._read_validated_configuration()
+        config, fingerprint = self._read_validated_configuration(provider_module_names=provider_module_names)
         params = self.env["ir.config_parameter"].sudo()
         if params.get_param("wd_api_integration_core.registry_fingerprint") == fingerprint:
             if params.get_param("wd_api_integration_core.registry_load_status") != "已加载":

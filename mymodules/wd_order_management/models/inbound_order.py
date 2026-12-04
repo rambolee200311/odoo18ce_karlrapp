@@ -54,6 +54,11 @@ class WdInboundOrder(models.Model):
                 raise UserError(_("Inspection can only be confirmed once on a confirmed inbound order."))
             order._wd_write_lifecycle({"inspection_state": "done"})
             order._wd_create_operation("inspection")
+            order._wd_publish_standard_event(
+                "inbound.received",
+                order._wd_order_line_event_values(order.inbound_line_ids),
+                operation_code="inspection",
+            )
         return True
 
     def action_create_receipt(self):
@@ -98,6 +103,12 @@ class WdInboundOrder(models.Model):
                 raise UserError(_("Putaway has already been confirmed."))
             order._wd_write_lifecycle({"putaway_state": "done", "state": "done"})
             order._wd_create_operation("putaway", picking=order.picking_id)
+            order._wd_publish_standard_event(
+                "inbound.completed",
+                order._wd_picking_event_values(order.picking_id),
+                picking=order.picking_id,
+                operation_code="putaway",
+            )
         return True
 
     def action_open_picking(self):

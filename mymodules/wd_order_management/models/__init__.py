@@ -5,3 +5,4 @@ from . import outbound_order
 from . import transfer_order
 from . import stocktake_order
 from . import stock_picking
+from . import standard_api_service

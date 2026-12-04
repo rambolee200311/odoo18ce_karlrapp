@@ -1,9 +1,10 @@
 import math
+import time
 from datetime import datetime, timezone
 
 from odoo import SUPERUSER_ID, api, fields, models, _
 from odoo.exceptions import AccessError, ValidationError
-from psycopg2 import sql
+from psycopg2 import errors, sql
 
 
 class ApiCoreRateCounter(models.Model):
@@ -75,34 +76,46 @@ class ApiCoreRateLimiter(models.AbstractModel):
 
         # 单条 INSERT ... ON CONFLICT 是跨进程原子递增；ORM 的 search+write 会在多 Worker
         # 并发下形成丢失更新，因此这里只用参数化 SQL 改写计数表，业务模型仍全部使用 ORM。
-        try:
-            with self.env.registry.cursor() as cr:
-                counter_model = self.env.registry["wd.api.core.rate.counter"]
-                table = sql.Identifier(counter_model._table)
-                now_value = fields.Datetime.now()
-                cr.execute(sql.SQL("""
-                    INSERT INTO {} (
-                        api_user_id, endpoint_code, window_start, request_count,
-                        create_uid, create_date, write_uid, write_date
-                    ) VALUES (%s, %s, %s, 1, %s, %s, %s, %s)
-                    ON CONFLICT (api_user_id, endpoint_code, window_start)
-                    DO UPDATE SET
-                        request_count = {}.request_count + 1,
-                        write_uid = EXCLUDED.write_uid,
-                        write_date = EXCLUDED.write_date
-                    RETURNING request_count
-                """).format(table, table), (
-                    api_user_id, endpoint_code, window_start, SUPERUSER_ID,
-                    now_value, SUPERUSER_ID, now_value,
-                ))
-                request_count = cr.fetchone()[0]
-                cr.commit()
-        except Exception as exception:
-            raise self.env["wd.api.core.error"].sudo().make_error(
-                "RATE02", details="Rate counter reservation failed: %s: %s" % (
-                    type(exception).__name__, exception,
-                ),
-            ) from exception
+        request_count = False
+        for attempt in range(1, 6):
+            try:
+                with self.env.registry.cursor() as cr:
+                    counter_model = self.env.registry["wd.api.core.rate.counter"]
+                    table = sql.Identifier(counter_model._table)
+                    now_value = fields.Datetime.now()
+                    cr.execute(sql.SQL("""
+                        INSERT INTO {} (
+                            api_user_id, endpoint_code, window_start, request_count,
+                            create_uid, create_date, write_uid, write_date
+                        ) VALUES (%s, %s, %s, 1, %s, %s, %s, %s)
+                        ON CONFLICT (api_user_id, endpoint_code, window_start)
+                        DO UPDATE SET
+                            request_count = {}.request_count + 1,
+                            write_uid = EXCLUDED.write_uid,
+                            write_date = EXCLUDED.write_date
+                        RETURNING request_count
+                    """).format(table, table), (
+                        api_user_id, endpoint_code, window_start, SUPERUSER_ID,
+                        now_value, SUPERUSER_ID, now_value,
+                    ))
+                    request_count = cr.fetchone()[0]
+                    cr.commit()
+                break
+            except (errors.SerializationFailure, errors.DeadlockDetected, errors.LockNotAvailable) as exception:
+                # REPEATABLE READ 下并发 UPSERT 可能要求事务重试；全新游标获取新快照后可原子递增。
+                if attempt == 5:
+                    raise self.env["wd.api.core.error"].sudo().make_error(
+                        "RATE02", details="Rate counter reservation failed after retries: %s: %s" % (
+                            type(exception).__name__, exception,
+                        ),
+                    ) from exception
+                time.sleep(min(attempt * 0.01, 0.08))
+            except Exception as exception:
+                raise self.env["wd.api.core.error"].sudo().make_error(
+                    "RATE02", details="Rate counter reservation failed: %s: %s" % (
+                        type(exception).__name__, exception,
+                    ),
+                ) from exception
 
         remaining = max(1, math.ceil(window_end - timestamp.timestamp()))
         return {

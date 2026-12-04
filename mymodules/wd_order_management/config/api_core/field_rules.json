@@ -1,0 +1,712 @@
+{
+  "schema_version": "1",
+  "endpoints": {
+    "IN01": {
+      "request": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "create",
+              "update",
+              "cancel"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "project_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "owner_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "warehouse_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 40
+          },
+          "order_date": {
+            "type": "date",
+            "required": false,
+            "nullable": true,
+            "format": "%Y-%m-%d"
+          },
+          "remark": {
+            "type": "string",
+            "required": false,
+            "nullable": true,
+            "allow_empty": true,
+            "max_length": 2000
+          },
+          "details": {
+            "type": "array",
+            "required": false,
+            "min_items": 0,
+            "items": {
+              "type": "object",
+              "required": true,
+              "properties": {
+                "product_code": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 100
+                },
+                "remark": {
+                  "type": "string",
+                  "required": false,
+                  "nullable": true,
+                  "allow_empty": true,
+                  "max_length": 500
+                },
+                "quantity": {
+                  "type": "decimal",
+                  "required": true,
+                  "precision": 16,
+                  "scale": 4
+                }
+              }
+            }
+          },
+          "receipt_category_code": {
+            "type": "string",
+            "required": false,
+            "nullable": true,
+            "allow_empty": true,
+            "max_length": 100
+          }
+        }
+      },
+      "response": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "order_type": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "inbound"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "create",
+              "update",
+              "cancel"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "order_number": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "state": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "draft",
+              "confirmed",
+              "done",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    "IN02": {
+      "request": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "create",
+              "update",
+              "cancel"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "project_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "owner_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "warehouse_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 40
+          },
+          "order_date": {
+            "type": "date",
+            "required": false,
+            "nullable": true,
+            "format": "%Y-%m-%d"
+          },
+          "remark": {
+            "type": "string",
+            "required": false,
+            "nullable": true,
+            "allow_empty": true,
+            "max_length": 2000
+          },
+          "details": {
+            "type": "array",
+            "required": false,
+            "min_items": 0,
+            "items": {
+              "type": "object",
+              "required": true,
+              "properties": {
+                "product_code": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 100
+                },
+                "remark": {
+                  "type": "string",
+                  "required": false,
+                  "nullable": true,
+                  "allow_empty": true,
+                  "max_length": 500
+                },
+                "quantity": {
+                  "type": "decimal",
+                  "required": true,
+                  "precision": 16,
+                  "scale": 4
+                }
+              }
+            }
+          },
+          "delivery_category_code": {
+            "type": "string",
+            "required": false,
+            "nullable": true,
+            "allow_empty": true,
+            "max_length": 100
+          }
+        }
+      },
+      "response": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "order_type": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "outbound"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "create",
+              "update",
+              "cancel"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "order_number": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "state": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "draft",
+              "confirmed",
+              "done",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    "IN03": {
+      "request": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "create",
+              "update",
+              "cancel"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "project_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "owner_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "warehouse_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 40
+          },
+          "order_date": {
+            "type": "date",
+            "required": false,
+            "nullable": true,
+            "format": "%Y-%m-%d"
+          },
+          "remark": {
+            "type": "string",
+            "required": false,
+            "nullable": true,
+            "allow_empty": true,
+            "max_length": 2000
+          },
+          "details": {
+            "type": "array",
+            "required": false,
+            "min_items": 0,
+            "items": {
+              "type": "object",
+              "required": true,
+              "properties": {
+                "product_code": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 100
+                },
+                "remark": {
+                  "type": "string",
+                  "required": false,
+                  "nullable": true,
+                  "allow_empty": true,
+                  "max_length": 500
+                },
+                "quantity": {
+                  "type": "decimal",
+                  "required": true,
+                  "precision": 16,
+                  "scale": 4
+                },
+                "source_location": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 255
+                },
+                "destination_location": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 255
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "order_type": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "transfer"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "create",
+              "update",
+              "cancel"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "order_number": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "state": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "draft",
+              "confirmed",
+              "done",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    "IN04": {
+      "request": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "create",
+              "update",
+              "cancel"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "project_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "owner_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "warehouse_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 40
+          },
+          "order_date": {
+            "type": "date",
+            "required": false,
+            "nullable": true,
+            "format": "%Y-%m-%d"
+          },
+          "remark": {
+            "type": "string",
+            "required": false,
+            "nullable": true,
+            "allow_empty": true,
+            "max_length": 2000
+          },
+          "details": {
+            "type": "array",
+            "required": false,
+            "min_items": 0,
+            "items": {
+              "type": "object",
+              "required": true,
+              "properties": {
+                "product_code": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 100
+                },
+                "remark": {
+                  "type": "string",
+                  "required": false,
+                  "nullable": true,
+                  "allow_empty": true,
+                  "max_length": 500
+                },
+                "location": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 255
+                },
+                "counted_quantity": {
+                  "type": "decimal",
+                  "required": true,
+                  "precision": 16,
+                  "scale": 4
+                },
+                "lot_name": {
+                  "type": "string",
+                  "required": false,
+                  "nullable": true,
+                  "allow_empty": true,
+                  "max_length": 100
+                },
+                "package_code": {
+                  "type": "string",
+                  "required": false,
+                  "nullable": true,
+                  "allow_empty": true,
+                  "max_length": 100
+                }
+              }
+            }
+          }
+        }
+      },
+      "response": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "order_type": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "stocktake"
+            ]
+          },
+          "action": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "create",
+              "update",
+              "cancel"
+            ]
+          },
+          "reference": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "order_number": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "state": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "draft",
+              "confirmed",
+              "done",
+              "cancelled"
+            ]
+          }
+        }
+      }
+    },
+    "IN05": {
+      "request": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "owner_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "product_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "product_name": {
+            "type": "string",
+            "required": true,
+            "max_length": 255
+          },
+          "uom_name": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "tracking": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "none",
+              "lot",
+              "serial"
+            ]
+          }
+        }
+      },
+      "response": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "owner_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "product_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "product_name": {
+            "type": "string",
+            "required": true,
+            "max_length": 255
+          },
+          "tracking": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "none",
+              "lot",
+              "serial"
+            ]
+          },
+          "operation": {
+            "type": "string",
+            "required": true,
+            "enum": [
+              "created",
+              "updated"
+            ]
+          }
+        }
+      }
+    },
+    "IN06": {
+      "request": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "owner_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "warehouse_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 40
+          },
+          "product_code": {
+            "type": "string",
+            "required": false,
+            "nullable": true,
+            "allow_empty": true,
+            "max_length": 100
+          }
+        }
+      },
+      "response": {
+        "type": "object",
+        "required": true,
+        "properties": {
+          "project_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "owner_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 100
+          },
+          "warehouse_code": {
+            "type": "string",
+            "required": true,
+            "max_length": 40
+          },
+          "items": {
+            "type": "array",
+            "required": true,
+            "min_items": 0,
+            "items": {
+              "type": "object",
+              "required": true,
+              "properties": {
+                "product_code": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 100
+                },
+                "product_name": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 255
+                },
+                "uom_name": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 100
+                },
+                "location_name": {
+                  "type": "string",
+                  "required": true,
+                  "max_length": 255
+                },
+                "package_code": {
+                  "type": "string",
+                  "required": false,
+                  "nullable": true,
+                  "max_length": 100
+                },
+                "lot_name": {
+                  "type": "string",
+                  "required": false,
+                  "nullable": true,
+                  "max_length": 100
+                },
+                "quantity": {
+                  "type": "decimal",
+                  "required": true,
+                  "precision": 16,
+                  "scale": 4
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

@@ -34,6 +34,21 @@ class WdStocktakeOrder(models.Model):
                 raise UserError(_("Confirm a stocktake order with at least one actual count line."))
             order._wd_write_lifecycle({"state": "done", "count_confirmed_at": fields.Datetime.now()})
             order._wd_create_operation("stocktake_complete")
+            order._wd_publish_standard_event(
+                "stocktake.completed",
+                [{
+                    "product_code": order._wd_owner_product_code(line.product_id),
+                    "product_name": line.product_id.display_name,
+                    "book_quantity": line.book_quantity,
+                    "counted_quantity": line.counted_quantity,
+                    "variance": line.variance,
+                    "uom_name": line.product_uom_id.name,
+                    "location": line.location_id.complete_name,
+                    "lot_name": line.lot_id.name or None,
+                    "package_code": line.package_id.name or None,
+                } for line in order.count_line_ids.sorted(lambda item: (item.sequence, item.id))],
+                operation_code="stocktake_complete",
+            )
         return True
 
 

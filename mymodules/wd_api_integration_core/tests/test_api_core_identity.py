@@ -33,6 +33,10 @@ class TestApiCoreIdentity(TransactionCase):
         config_path = patch.object(ApiCoreConfiguration, "_get_configuration_path", return_value=fixture_path)
         config_path.start()
         self.addCleanup(config_path.stop)
+        # Core 单测只验证自身 JSON Registry；业务模块配置合并由 Order Management 集成测试覆盖。
+        provider_paths = patch.object(ApiCoreConfiguration, "_get_provider_configuration_paths", return_value=[])
+        provider_paths.start()
+        self.addCleanup(provider_paths.stop)
         self.config = self.env["wd.api.core.configuration"].sudo()
         self.config.synchronize_registry()
 

@@ -1,0 +1,97 @@
+{
+  "schema_version": "1",
+  "endpoints": [
+    {
+      "code": "IN01",
+      "name": "Inbound Order",
+      "route_path": "/wd_api/v1/inbound-orders",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": true,
+      "scope_type": "project"
+    },
+    {
+      "code": "IN02",
+      "name": "Outbound Order",
+      "route_path": "/wd_api/v1/outbound-orders",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": true,
+      "scope_type": "project"
+    },
+    {
+      "code": "IN03",
+      "name": "Transfer Order",
+      "route_path": "/wd_api/v1/transfer-orders",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": true,
+      "scope_type": "project"
+    },
+    {
+      "code": "IN04",
+      "name": "Stocktake Order",
+      "route_path": "/wd_api/v1/stocktake-orders",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": true,
+      "scope_type": "project"
+    },
+    {
+      "code": "IN05",
+      "name": "Product Upsert",
+      "route_path": "/wd_api/v1/products/upsert",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": true,
+      "scope_type": "project"
+    },
+    {
+      "code": "IN06",
+      "name": "Physical Inventory Query",
+      "route_path": "/wd_api/v1/inventory/query",
+      "http_method": "POST",
+      "direction": "inbound",
+      "requires_scope": true,
+      "scope_type": "project"
+    }
+  ],
+  "event_types": [
+    {
+      "event_code": "inbound.received",
+      "schema_version": "1",
+      "name": "Inbound Received",
+      "description": "验货确认完成。"
+    },
+    {
+      "event_code": "inbound.completed",
+      "schema_version": "1",
+      "name": "Inbound Completed",
+      "description": "上架完成。"
+    },
+    {
+      "event_code": "outbound.prepared",
+      "schema_version": "1",
+      "name": "Outbound Prepared",
+      "description": "查验拣货完成。"
+    },
+    {
+      "event_code": "outbound.shipped",
+      "schema_version": "1",
+      "name": "Outbound Shipped",
+      "description": "实际离仓确认。"
+    },
+    {
+      "event_code": "transfer.completed",
+      "schema_version": "1",
+      "name": "Transfer Completed",
+      "description": "实际移库作业完成。"
+    },
+    {
+      "event_code": "stocktake.completed",
+      "schema_version": "1",
+      "name": "Stocktake Completed",
+      "description": "实盘结果确认完成。"
+    }
+  ]
+}

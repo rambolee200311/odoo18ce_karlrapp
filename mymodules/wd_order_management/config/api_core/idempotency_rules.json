@@ -1,0 +1,46 @@
+{
+  "schema_version": "1",
+  "endpoints": {
+    "IN01": {
+      "inbound": {
+        "mode": "once",
+        "on_duplicate": "return_previous",
+        "retry_failed": true
+      }
+    },
+    "IN02": {
+      "inbound": {
+        "mode": "once",
+        "on_duplicate": "return_previous",
+        "retry_failed": true
+      }
+    },
+    "IN03": {
+      "inbound": {
+        "mode": "once",
+        "on_duplicate": "return_previous",
+        "retry_failed": true
+      }
+    },
+    "IN04": {
+      "inbound": {
+        "mode": "once",
+        "on_duplicate": "return_previous",
+        "retry_failed": true
+      }
+    },
+    "IN05": {
+      "inbound": {
+        "mode": "once",
+        "on_duplicate": "return_previous",
+        "retry_failed": true
+      }
+    },
+    "IN06": {
+      "inbound": {
+        "mode": "repeatable",
+        "retry_failed": true
+      }
+    }
+  }
+}

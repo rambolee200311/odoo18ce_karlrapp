@@ -1,7 +1,7 @@
 {
     "name": "WD Order Management",
     "summary": "独立 3PL 订单与仓储作业管理",
-    "version": "18.0.1.0.2",
+    "version": "18.0.1.0.5",
     "category": "Inventory",
     "license": "LGPL-3",
     "depends": ["wd_master_data", "wd_api_integration_core", "mail", "stock"],

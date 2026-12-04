@@ -77,11 +77,24 @@ class TestApiCoreWebhookOutbox(TransactionCase):
         cls.http_thread = threading.Thread(target=cls.http_server.serve_forever, daemon=True)
         cls.http_thread.start()
         cls.mock_url = "http://127.0.0.1:%s" % cls.http_server.server_address[1]
+        cls.event_code = "test.webhook.%s" % cls.suffix
+        with cls.registry.cursor() as cr:
+            env = api.Environment(cr, SUPERUSER_ID, {})
+            env["wd.api.core.event.type"].sudo().with_context(
+                _wd_api_core_registry_sync=True,
+            ).create({
+                "event_code": cls.event_code,
+                "schema_version": "1",
+                "name": "CC-04 Webhook Test Event",
+                "description": "Test-only Event Type; no business event is owned by API Core.",
+                "protocol_available": True,
+            })
+            cr.commit()
         cls.endpoint_id = cls.env["wd.api.core.endpoint"].sudo().search([
             ("code", "=", "WEBHOOK_DELIVERY"),
         ], limit=1).id
         cls.event_type_id = cls.env["wd.api.core.event.type"].sudo().search([
-            ("event_code", "=", "inbound.received"), ("schema_version", "=", "1"),
+            ("event_code", "=", cls.event_code), ("schema_version", "=", "1"),
         ], limit=1).id
         if not cls.endpoint_id or not cls.event_type_id:
             raise AssertionError("Webhook Registry definitions must be synchronized before CC-04 tests run.")
@@ -153,6 +166,9 @@ class TestApiCoreWebhookOutbox(TransactionCase):
                 ("key", "=", cls.credential_parameter),
             ])
             credential.unlink()
+            env["wd.api.core.event.type"].sudo().with_context(
+                _wd_api_core_registry_sync=True,
+            ).search([("event_code", "=", cls.event_code)]).unlink()
             cr.commit()
         super().tearDownClass()
 
@@ -215,7 +231,7 @@ class TestApiCoreWebhookOutbox(TransactionCase):
             env = api.Environment(cr, self.publisher_user_id, {})
             partner = env["res.partner"].create({"name": self.prefix + business_key})
             event = env["wd.api.core.webhook.service"].publish_event(
-                event_code="inbound.received",
+                event_code=self.event_code,
                 event_key=event_key,
                 business_model="res.partner",
                 business_record_id=partner.id,
@@ -277,8 +293,8 @@ class TestApiCoreWebhookOutbox(TransactionCase):
             env = api.Environment(cr, self.publisher_user_id, {})
             partner = env["res.partner"].create({"name": self.prefix + "CommitPartner"})
             event = env["wd.api.core.webhook.service"].publish_event(
-                "inbound.received", event_key, "res.partner", partner.id, self.prefix + "COMMIT",
-                {"event": "inbound.received", "partner": partner.name}, [self.current_scope_id],
+                self.event_code, event_key, "res.partner", partner.id, self.prefix + "COMMIT",
+                {"event": self.event_code, "partner": partner.name}, [self.current_scope_id],
             )
             self.assertEqual(len(event.delivery_ids), 1)
             delivery_id = event.delivery_ids.id
@@ -296,7 +312,7 @@ class TestApiCoreWebhookOutbox(TransactionCase):
             "Cron results=%r; Delivery=%r" % (dispatch_results, delivery_state),
         )
         request = self._received_requests()[0]
-        self.assertEqual(request["body"], {"event": "inbound.received", "partner": self.prefix + "CommitPartner"})
+        self.assertEqual(request["body"], {"event": self.event_code, "partner": self.prefix + "CommitPartner"})
         self.assertEqual(request["headers"]["X-Api-Key"], "cc04-test-secret")
         with self.registry.cursor() as cr:
             logs = api.Environment(cr, SUPERUSER_ID, {})["wd.api.core.api.log"].sudo().search([
@@ -314,8 +330,8 @@ class TestApiCoreWebhookOutbox(TransactionCase):
             env = api.Environment(cr, self.publisher_user_id, {})
             partner = env["res.partner"].create({"name": partner_name})
             env["wd.api.core.webhook.service"].publish_event(
-                "inbound.received", event_key, "res.partner", partner.id, self.prefix + "ROLLBACK",
-                {"event": "inbound.received"}, [self.current_scope_id],
+                self.event_code, event_key, "res.partner", partner.id, self.prefix + "ROLLBACK",
+                {"event": self.event_code}, [self.current_scope_id],
             )
             cr.rollback()
         with self.registry.cursor() as cr:
@@ -333,7 +349,7 @@ class TestApiCoreWebhookOutbox(TransactionCase):
             env = api.Environment(cr, self.publisher_user_id, {})
             partner = env["res.partner"].create({"name": self.prefix + "StablePartner"})
             service = env["wd.api.core.webhook.service"]
-            values = ("inbound.received", event_key, "res.partner", partner.id, self.prefix + "STABLE")
+            values = (self.event_code, event_key, "res.partner", partner.id, self.prefix + "STABLE")
             first = service.publish_event(*values, {"event": "stable"}, [self.current_scope_id])
             second = service.publish_event(*values, {"event": "stable"}, [self.current_scope_id])
             self.assertEqual(first.id, second.id)
@@ -551,7 +567,7 @@ class TestApiCoreWebhookOutbox(TransactionCase):
         """发布操作需要明确组授权，Core 管理 Dashboard 展示实际 Delivery 计数。"""
         with self.assertRaises(AccessError):
             self.env["wd.api.core.webhook.service"].with_user(self.env.ref("base.public_user")).publish_event(
-                "inbound.received", self.prefix + "UNAUTHORIZED", "res.partner", 1,
+                self.event_code, self.prefix + "UNAUTHORIZED", "res.partner", 1,
                 self.prefix + "UNAUTHORIZED", {"event": "denied"}, [self.current_scope_id],
             )
         with self.registry.cursor() as cr:

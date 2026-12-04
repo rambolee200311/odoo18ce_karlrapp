@@ -104,6 +104,12 @@ class WdOutboundOrder(models.Model):
                 raise UserError(_("Picking inspection has already been confirmed."))
             order._wd_write_lifecycle({"inspection_state": "done"})
             order._wd_create_operation("pick_check", picking=order.picking_id)
+            order._wd_publish_standard_event(
+                "outbound.prepared",
+                order._wd_picking_event_values(order.picking_id),
+                picking=order.picking_id,
+                operation_code="pick_check",
+            )
         return True
 
     def action_departure_complete(self):
@@ -117,6 +123,12 @@ class WdOutboundOrder(models.Model):
                 raise UserError(_("Departure has already been confirmed."))
             order._wd_write_lifecycle({"departure_state": "done", "state": "done"})
             order._wd_create_operation("departure", picking=order.picking_id)
+            order._wd_publish_standard_event(
+                "outbound.shipped",
+                order._wd_picking_event_values(order.picking_id),
+                picking=order.picking_id,
+                operation_code="departure",
+            )
         return True
 
     def action_open_picking(self):

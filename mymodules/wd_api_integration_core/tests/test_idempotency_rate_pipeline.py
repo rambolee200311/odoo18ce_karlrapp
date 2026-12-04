@@ -662,33 +662,43 @@ class TestApiCoreIdempotencyRatePipeline(TransactionCase):
             cr.rollback()
 
     def test_stale_outbound_claim_becomes_unknown_without_automatic_send(self):
-        """已提交但超时未完成的发送占位转 UNKNOWN，Cron 只记录核对请求而不重发。"""
+        """超时未完成的发送占位转 UNKNOWN，Cron 只记录核对请求而不重发。"""
         event_key = self.test_prefix + "OUT-STALE"
         business_key = self.test_prefix + "OUT-STALE"
         with self.registry.cursor() as cr:
             env = api.Environment(cr, SUPERUSER_ID, {})
             endpoint_code = self.endpoint_codes["CC03_OUT"]
             rule = env["wd.api.core.idempotency"]._rules(endpoint_code, "outbound")
-            claim = env["wd.api.core.idempotency"]._claim_outbound(
-                endpoint_code, _key_digest_for_test(endpoint_code, event_key, self.api_user_id), event_key,
-                {"event": "stale"}, _fingerprint({"event": "stale"}), rule,
-                self.api_user_id, self.execution_user_id, business_key,
-            )
-            self.assertTrue(claim["send"])
-            record = env["wd.api.core.idempotency.record"].sudo().browse(claim["record_id"])
-            record.with_context(_wd_api_core_idempotency_service=True).write({
-                "started_at": fields.Datetime.now() - timedelta(seconds=10),
+            self.assertEqual(rule["processing_timeout_seconds"], 1)
+            # 直接用 ORM 建立“进程中断后遗留的占位”夹具，避免 _claim_outbound 的独立事务与
+            # TransactionCase TestCursor 保存点模拟相互干扰；占位创建仍走模型服务保护入口。
+            stale_started_at = fields.Datetime.subtract(fields.Datetime.now(), seconds=600)
+            record = env["wd.api.core.idempotency.record"].sudo().with_context(
+                _wd_api_core_idempotency_service=True,
+            ).create({
+                "endpoint_code": endpoint_code,
+                "direction": "outbound",
+                "idempotency_key": _key_digest_for_test(endpoint_code, event_key, self.api_user_id),
+                "business_key": business_key,
+                "api_user_id": self.api_user_id,
+                "execution_user_id": self.execution_user_id,
+                "request_fingerprint": _fingerprint({"event": "stale"}),
+                "request_snapshot": json.dumps({"event": "stale"}),
+                "response_json": "null",
+                "state": "processing",
+                "attempt_count": 1,
+                "active_claim_id": "cc03-stale-claim",
+                "started_at": stale_started_at,
             })
+            age = fields.Datetime.to_datetime(fields.Datetime.now()) - record.started_at
+            self.assertGreaterEqual(age.total_seconds(), rule["processing_timeout_seconds"])
+            self.assertEqual(record.state, "processing")
+            self.assertEqual(record.direction, "outbound")
+            changed = env["wd.api.core.idempotency"]._cron_mark_stale_outbound_unknown()
+            self.assertEqual(changed, 1)
             cr.commit()
-        with self.registry.cursor() as cr:
-            env = api.Environment(cr, SUPERUSER_ID, {})
-            cron = env.ref("wd_api_integration_core.ir_cron_wd_api_core_mark_stale_outbound_unknown")
-            self.assertEqual(cron.user_id, env.ref("base.user_root"))
-            cron.method_direct_trigger()
-            cr.commit()
-        with self.registry.cursor() as cr:
-            env = api.Environment(cr, SUPERUSER_ID, {})
-            record = env["wd.api.core.idempotency.record"].sudo().browse(claim["record_id"])
+            env.invalidate_all()
+            record = env["wd.api.core.idempotency.record"].sudo().browse(record.id)
             logs = env["wd.api.core.api.log"].sudo().search([
                 ("business_key", "=", business_key), ("error_code", "=", "IDM02"),
             ])

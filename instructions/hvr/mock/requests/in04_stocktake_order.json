@@ -1,0 +1,36 @@
+{
+  "action": "create",
+  "reference": "{{RUN_TAG}}-COUNT-001",
+  "project_code": "{{PROJECT_CODE}}",
+  "owner_code": "{{OWNER_CODE}}",
+  "warehouse_code": "{{WAREHOUSE_CODE}}",
+  "order_date": "{{TODAY}}",
+  "remark": "根据出库后实物逐维度盘点",
+  "details": [
+    {
+      "product_code": "{{PRODUCT_STD}}",
+      "location": "{{WAREHOUSE_STOCK_LOCATION}}",
+      "package_code": "{{PALLET_A}}",
+      "counted_quantity": 1
+    },
+    {
+      "product_code": "{{PRODUCT_STD}}",
+      "location": "{{TRANSFER_LOCATION}}",
+      "counted_quantity": 1
+    },
+    {
+      "product_code": "{{PRODUCT_LOT}}",
+      "location": "{{WAREHOUSE_STOCK_LOCATION}}",
+      "lot_name": "{{LOT_001}}",
+      "package_code": "{{PALLET_A}}",
+      "counted_quantity": 1
+    },
+    {
+      "product_code": "{{PRODUCT_SERIAL}}",
+      "location": "{{WAREHOUSE_STOCK_LOCATION}}",
+      "lot_name": "{{SERIAL_002}}",
+      "package_code": "{{PALLET_A}}",
+      "counted_quantity": 1
+    }
+  ]
+}

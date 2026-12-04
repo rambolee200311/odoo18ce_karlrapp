@@ -1,7 +1,7 @@
 {
     "name": "WD API Integration Core",
     "summary": "独立 API Core、Webhook Outbox 与投递管理",
-    "version": "18.0.1.0.12",
+    "version": "18.0.1.0.15",
     "category": "Technical",
     "license": "LGPL-3",
     "depends": ["base", "web"],

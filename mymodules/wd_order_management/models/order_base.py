@@ -142,6 +142,98 @@ class WdOrderBase(models.AbstractModel):
         }
         self.env["wd.order.operation"].create(vals)
 
+    def _wd_owner_product_code(self, product):
+        """返回订单货主下产品的外部编码，供标准 Webhook 使用。"""
+        self.ensure_one()
+        mapping = self.env["wd.master.owner.product"].search([
+            ("owner_id", "=", self.owner_id.id), ("product_id", "=", product.id), ("active", "=", True),
+        ], limit=2)
+        if len(mapping) != 1:
+            raise ValidationError(_("The product must have one active owner product code before publishing an event."))
+        return mapping.owner_product_code
+
+    def _wd_order_line_event_values(self, lines, quantity_field="quantity"):
+        """把订单明细转换成标准 Webhook 行，不暴露 Odoo 内部记录 ID。"""
+        self.ensure_one()
+        return [{
+            "product_code": self._wd_owner_product_code(line.product_id),
+            "product_name": line.product_id.display_name,
+            "quantity": line[quantity_field],
+            "uom_name": line.product_uom_id.name,
+        } for line in lines.sorted(lambda item: (item.sequence, item.id))]
+
+    def _wd_picking_event_values(self, picking):
+        """从一张实际 Picking 的 move line 生成不可变的物理作业快照。"""
+        self.ensure_one()
+        values = []
+        for line in picking.move_line_ids.sorted(lambda item: (item.id,)):
+            if not line.quantity:
+                continue
+            package = line.result_package_id or line.package_id
+            values.append({
+                "product_code": self._wd_owner_product_code(line.product_id),
+                "product_name": line.product_id.display_name,
+                "quantity": line.quantity,
+                "uom_name": line.product_uom_id.name,
+                "lot_name": line.lot_id.name or None,
+                "package_code": package.name or None,
+                "source_location": line.location_id.complete_name,
+                "destination_location": line.location_dest_id.complete_name,
+            })
+        return values
+
+    def _wd_publish_standard_event(self, event_code, details, picking=False, operation_code=None):
+        """在当前业务事务中登记 Event/Delivery，HTTP 由已提交的 Core Outbox 后续发送。
+
+        Project Scope 采用业务 Project 的稳定代码；如果 Core 尚无该范围标识，则由
+        Order Management 在本事务内补建，避免事件意外匹配无范围的全局订阅。
+        """
+        self.ensure_one()
+        project_code = self.project_id.wd_code
+        if not project_code:
+            raise ValidationError(_("A project code is required to publish a scoped business event."))
+        scope_model = self.env["wd.api.core.scope"].sudo()
+        scope = scope_model.search([
+            ("scope_type", "=", "project"), ("scope_key", "=", project_code), ("active", "=", True),
+        ], limit=2)
+        if len(scope) > 1:
+            raise ValidationError(_("The project has more than one active Core scope identity."))
+        if not scope:
+            scope = scope_model.create({
+                "scope_type": "project", "scope_key": project_code, "name": self.project_id.name,
+            })
+        document_type = {
+            "wd.order.inbound": "inbound", "wd.order.outbound": "outbound",
+            "wd.order.transfer": "transfer", "wd.order.stocktake": "stocktake",
+        }.get(self._name)
+        payload = {
+            "event_code": event_code,
+            "schema_version": "1",
+            "occurred_at": fields.Datetime.to_string(fields.Datetime.now()),
+            "company_name": self.company_id.name,
+            "project_code": project_code,
+            "owner_code": self.owner_id.wd_owner_code,
+            "warehouse_code": self.warehouse_id.code,
+            "order_type": document_type,
+            "order_number": self.name,
+            "reference": self.reference,
+            "order_state": self.state,
+            "details": details,
+        }
+        if picking:
+            payload["picking_name"] = picking.name
+        if operation_code:
+            payload["operation_code"] = operation_code
+        return self.env["wd.api.core.webhook.service"].sudo().publish_event(
+            event_code=event_code,
+            event_key="%s:%s:%s" % (self._name, self.id, event_code),
+            business_model=self._name,
+            business_record_id=self.id,
+            business_key=self.reference,
+            payload=payload,
+            scope_ids=scope.ids,
+        )
+
     def action_cancel(self):
         """在无已发生作业事实时取消订单，并保留可撤销的原生 Picking。"""
         for order in self:

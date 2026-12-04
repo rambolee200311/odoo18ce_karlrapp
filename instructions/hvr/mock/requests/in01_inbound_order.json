@@ -1,0 +1,15 @@
+{
+  "action": "create",
+  "reference": "{{RUN_TAG}}-IN-001",
+  "project_code": "{{PROJECT_CODE}}",
+  "owner_code": "{{OWNER_CODE}}",
+  "warehouse_code": "{{WAREHOUSE_CODE}}",
+  "order_date": "{{TODAY}}",
+  "receipt_category_code": "{{RECEIPT_CATEGORY_CODE}}",
+  "remark": "项目负责人真实人工 HVR 入库主链",
+  "details": [
+    {"product_code": "{{PRODUCT_STD}}", "quantity": 5},
+    {"product_code": "{{PRODUCT_LOT}}", "quantity": 4},
+    {"product_code": "{{PRODUCT_SERIAL}}", "quantity": 3}
+  ]
+}

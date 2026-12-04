@@ -1,0 +1,8 @@
+{
+  "project_code": "{{PROJECT_CODE}}",
+  "owner_code": "{{OWNER_CODE}}",
+  "product_code": "{{PRODUCT_SERIAL}}",
+  "product_name": "{{RUN_TAG}} Serial Product",
+  "uom_name": "Units",
+  "tracking": "serial"
+}

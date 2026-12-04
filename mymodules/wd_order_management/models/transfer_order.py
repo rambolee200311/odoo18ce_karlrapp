@@ -62,6 +62,12 @@ class WdTransferOrder(models.Model):
                 raise UserError(_("Validate the related internal picking before completing the transfer."))
             order._wd_write_lifecycle({"state": "done"})
             order._wd_create_operation("transfer_complete", picking=order.picking_id)
+            order._wd_publish_standard_event(
+                "transfer.completed",
+                order._wd_picking_event_values(order.picking_id),
+                picking=order.picking_id,
+                operation_code="transfer_complete",
+            )
         return True
 
     def action_open_picking(self):

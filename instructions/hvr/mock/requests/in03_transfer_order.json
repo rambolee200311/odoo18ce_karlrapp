@@ -1,0 +1,17 @@
+{
+  "action": "create",
+  "reference": "{{RUN_TAG}}-TR-001",
+  "project_code": "{{PROJECT_CODE}}",
+  "owner_code": "{{OWNER_CODE}}",
+  "warehouse_code": "{{WAREHOUSE_CODE}}",
+  "order_date": "{{TODAY}}",
+  "remark": "拆托移库一件普通产品",
+  "details": [
+    {
+      "product_code": "{{PRODUCT_STD}}",
+      "quantity": 1,
+      "source_location": "{{WAREHOUSE_STOCK_LOCATION}}",
+      "destination_location": "{{TRANSFER_LOCATION}}"
+    }
+  ]
+}
