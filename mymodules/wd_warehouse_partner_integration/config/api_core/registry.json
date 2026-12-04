@@ -1,0 +1,14 @@
+{
+  "schema_version": "1",
+  "endpoints": [
+    {"code": "WH01", "name": "Inventory List", "route_path": "/wd_api/v1/warehouse-partner/inventory", "http_method": "GET", "direction": "inbound", "requires_scope": true, "scope_type": "project"},
+    {"code": "WH02", "name": "Single Inventory", "route_path": "/wd_api/v1/warehouse-partner/inventory/item", "http_method": "GET", "direction": "inbound", "requires_scope": true, "scope_type": "project"},
+    {"code": "WH03", "name": "Order List", "route_path": "/wd_api/v1/warehouse-partner/orders", "http_method": "GET", "direction": "inbound", "requires_scope": true, "scope_type": "project"},
+    {"code": "WH04", "name": "Single Order", "route_path": "/wd_api/v1/warehouse-partner/orders/item", "http_method": "GET", "direction": "inbound", "requires_scope": true, "scope_type": "project"},
+    {"code": "WH05", "name": "Inbound Fact", "route_path": "/wd_api/v1/warehouse-partner/inbound-facts", "http_method": "POST", "direction": "inbound", "requires_scope": true, "scope_type": "project"},
+    {"code": "WH06", "name": "Outbound Fact", "route_path": "/wd_api/v1/warehouse-partner/outbound-facts", "http_method": "POST", "direction": "inbound", "requires_scope": true, "scope_type": "project"},
+    {"code": "WH07", "name": "Transfer Fact", "route_path": "/wd_api/v1/warehouse-partner/transfer-facts", "http_method": "POST", "direction": "inbound", "requires_scope": true, "scope_type": "project"},
+    {"code": "WH08", "name": "Stocktake Fact", "route_path": "/wd_api/v1/warehouse-partner/stocktake-facts", "http_method": "POST", "direction": "inbound", "requires_scope": true, "scope_type": "project"}
+  ],
+  "event_types": []
+}

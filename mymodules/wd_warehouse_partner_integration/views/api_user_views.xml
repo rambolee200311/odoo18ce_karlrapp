@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<odoo>
+    <record id="view_api_core_user_form_wpi" model="ir.ui.view">
+        <field name="name">wd.api.core.api.user.form.wpi</field>
+        <field name="model">wd.api.core.api.user</field>
+        <field name="inherit_id" ref="wd_api_integration_core.view_api_core_user_form"/>
+        <field name="arch" type="xml">
+            <xpath expr="//group[.//field[@name='execution_user_id']]" position="inside">
+                <field name="business_type"/>
+            </xpath>
+        </field>
+    </record>
+</odoo>
