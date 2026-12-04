@@ -99,6 +99,7 @@ CC-01 以自动化测试和组件集成测试验收，不执行完整业务 HVR�
 
 - 最终模块版本：`wd_warehouse_partner_integration 18.0.1.0.3`；已安装到 `odoo18ce_api` 和隔离验收库 `odoo18ce_wpi_cc01_clean_20261204_0844`。
 - WH01–WH08 均已在 Core Registry 注册并标记 `protocol_available=True`。获授权的 Partner HTTP 请求返回 501 `NOT_IMPLEMENTED`；未授权身份/Scope 按 Core `AUTH01`/`AUTH02` 拒绝。
+- 本地已有 Odoo 8099 服务未被重启；真实 HTTP `/web/login` 返回 200，未认证 WH01 请求返回 `AUTH01` / HTTP 401。XML-RPC 应用用户认证不可用，详细说明见验收报告。
 - WPI 自动化及真实 HTTP 测试 9 项、Order Management/Customer API 回归 18 项通过；Core 回归 67 项通过，均为 0 failed、0 error。
 - 现有两个 Customer API User 的凭据、Token、Endpoint、Scope、Execution User 和启用状态升级前后核对一致；业务身份归类为 `customer`。Project/Owner/Warehouse、四类订单归属和 Active Project Scope 只读检查未发现异常。
 - 未运行完整 HVR；没有实现后续 CC 的业务接口、Fact、库存处理或 WPI Webhook。

@@ -28,6 +28,7 @@ WPI 在 addon 自有 `config/api_core/registry.json` 注册了八个冻结路径
 |---|---|---|
 | `odoo18ce_api` | WPI `18.0.1.0.3` 已安装；Core `18.0.1.0.15`、Master Data `18.0.1.0.4`、Order Management `18.0.1.0.5` 保持原版本 | Odoo ORM 确认 8 个 WH Endpoint 均存在且 `protocol_available=True`；WPI Event Type 数为 0 |
 | `odoo18ce_wpi_cc01_clean_20261204_0844` | WPI `18.0.1.0.3` 与依赖模块安装成功 | 干净隔离库用于 WPI/Core/Customer 测试；没有运行完整 HVR |
+| 本地 Odoo 8099 | 用户服务已占用端口；`/web/login` 返回 HTTP 200，未认证的 WH01 请求返回 HTTP 401 / `AUTH01` | 确认正在运行的服务加载了 WPI 路由；未停止或重启既有服务 |
 
 现有开发库此前存在订单和库存历史数据。首轮在该库运行依赖全量 Customer 测试时，两个既有 Order Management 测试的全库数量断言分别受到历史库存/Delivery 记录影响（实测 5 对期望 4、12 对期望 6）；未修改这些业务模块。随后在干净隔离库完成 Customer 回归并通过。WPI 测试夹具发现的问题已修正后纳入最终通过结果。
 
@@ -88,6 +89,7 @@ Core 模块统计 **67 项测试，0 failed、0 error**；Odoo 测试结果为 `
 - 共享开发库中的两项订单/Webhook 全库数量断言受既有业务数据影响；验收切换至隔离数据库后，完整 Order Management/Customer 测试通过，未改动其业务代码。
 - WPI 首轮测试中修正了测试夹具断言、Event 模型名和 Odoo Selection 非法值的异常断言。最终 WPI 9 项测试通过。
 - 全新依赖安装过程中 Core 的既有 Webhook 测试先于 WPI 安装后 Registry 同步运行，单次混合启动无法取得 Core Endpoint。WPI 首装后显式同步其 Provider Registry；之后单独运行 Core 回归，在持久 Registry 上 67 项通过。此执行顺序未要求修改 Core。
+- 8099 已有服务监听，未另起或停止该进程。对本地 WPI 路由的真实 HTTP 验证通过（无 Token 返回 `AUTH01`）。尝试用 `odoo.conf` 中的配置密码登录 XML-RPC 应用用户失败；没有重置任何 Odoo 用户凭据。模块安装/升级由 Odoo CLI 完成，并以真实 `HttpCase`、ORM 快照和数据检查验证；`button_immediate_upgrade` XML-RPC 步骤未执行。
 
 ## 6. 未执行范围
 
