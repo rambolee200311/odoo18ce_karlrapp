@@ -27,4 +27,8 @@ class ApiCoreToken(models.Model):
             raise AccessDenied("Endpoint is not authorized for this business type")
         if endpoint_code in _CUSTOMER_ENDPOINTS and business_type == "warehouse_partner":
             raise AccessDenied("Endpoint is not authorized for this business type")
+        if endpoint_code in _CUSTOMER_ENDPOINTS and business_type == "customer":
+            project_scopes = api_user.scope_ids.filtered(lambda scope: scope.scope_type == "project")
+            if len(project_scopes) > 1:
+                raise AccessDenied("Customer API User has more than one Project Scope")
         return auth_context

@@ -5,9 +5,9 @@
 | 项目 | 内容 |
 |---|---|
 | 项目基线 | [SRS v1.0.0 Frozen](../requirement/SRS_Warehouse_Partner_Integration_v1.0.0_Frozen.md)、[TDD v1.0 Frozen](TDD_Warehouse_Partner_Integration_v1.0_Frozen.md)、[Warehouse Partner API Contract v1.0 Frozen](WAREHOUSE_PARTNER_API_CONTRACT_v1.0_Frozen.md)、[Implementation Plan v1.0 Frozen](IMPLEMENTATION_PLAN_Warehouse_Partner_Integration_v1.0_Frozen.md) |
-| 状态 | **Frozen — 评审通过** |
-| 实施状态 | **实施完成 — 已提交验收** |
-| 所属模块 | `wd_warehouse_partner_integration 18.0.1.0.3` |
+| 状态 | **Closed — 验收通过** |
+| 实施状态 | **已实施并关闭** |
+| 所属模块 | `wd_warehouse_partner_integration 18.0.1.0.4` |
 | 上游依赖 | `wd_api_integration_core`、`wd_master_data`、`wd_order_management`、Odoo 原生库存模块 |
 | 范围 | 模块骨架、API User 业务类型、Endpoint 边界、Core Scope 配置、项目数据检查、集成环境及可重复测试数据准备 |
 | 不在本包 | WH01–WH08 业务实现、Order Change Journal、Fact 节点处理、完整 HVR、Portal 发布 |
@@ -97,10 +97,22 @@ CC-01 以自动化测试和组件集成测试验收，不执行完整业务 HVR�
 
 ## 8. 实施与验收记录
 
-- 最终模块版本：`wd_warehouse_partner_integration 18.0.1.0.3`；已安装到 `odoo18ce_api` 和隔离验收库 `odoo18ce_wpi_cc01_clean_20261204_0844`。
+- 最终模块版本：`wd_warehouse_partner_integration 18.0.1.0.4`；已安装到 `odoo18ce_api` 和隔离验收库 `odoo18ce_wpi_cc01_clean_20261204_0844`。主体实施为 v1.0.3，关闭前按 §9 补齐 Scope 与 Record Rule 证据并升级至 v1.0.4。
 - WH01–WH08 均已在 Core Registry 注册并标记 `protocol_available=True`。获授权的 Partner HTTP 请求返回 501 `NOT_IMPLEMENTED`；未授权身份/Scope 按 Core `AUTH01`/`AUTH02` 拒绝。
 - 本地已有 Odoo 8099 服务未被重启；真实 HTTP `/web/login` 返回 200，未认证 WH01 请求返回 `AUTH01` / HTTP 401。XML-RPC 应用用户认证不可用，详细说明见验收报告。
-- WPI 自动化及真实 HTTP 测试 9 项、Order Management/Customer API 回归 18 项通过；Core 回归 67 项通过，均为 0 failed、0 error。
+- 主体阶段 WPI 自动化及真实 HTTP 测试 9 项、Order Management/Customer API 回归 18 项、Core 回归 67 项通过；关闭补充测试见 §9。
 - 现有两个 Customer API User 的凭据、Token、Endpoint、Scope、Execution User 和启用状态升级前后核对一致；业务身份归类为 `customer`。Project/Owner/Warehouse、四类订单归属和 Active Project Scope 只读检查未发现异常。
 - 未运行完整 HVR；没有实现后续 CC 的业务接口、Fact、库存处理或 WPI Webhook。
 - 详细执行命令、日志和结果见 [ATR-WPI-CC-01](../implementation/ATR-WPI-CC-01.md)。
+
+## 9. 验收补充与关闭记录（2026-12-04）
+
+- Customer API User 的 addon 配置校验拒绝两个及以上 Project Scope；升级迁移保留历史 Scope 关系，若遗留 Customer 有多个 Project Scope，Customer Endpoint 认证会拒绝访问。Partner 多 Project Scope 继续可用。该校验属于 WPI addon，不修改 API Core 通用 Scope 规则。
+- 真实 HTTP 组件测试在撤销 Partner Project Scope 后立即观察到 HTTP 403 / `AUTH02`；恢复 Scope 后获授权请求仍按 CC-01 返回 HTTP 501 `NOT_IMPLEMENTED`。
+- Execution User 测试检查 `wd.order.inbound` 的模型 ACL 与 Order Management 公司 Record Rule：受限用户具有 read ACL，只能搜索允许公司订单；Core helper 返回 `env.su=False` 的 Execution User 环境。
+- 共享 Order Management Service 定向验证拒绝 Project 与 Owner 不匹配、Project 与 Warehouse 不匹配，以及现存订单与请求 Project/Owner/Warehouse 不匹配；CC-01 WPI Endpoint 本身仍无业务 Handler。
+- 测试 Scope/API User 资料完成初始化、显式清理、再次初始化和再次清理；两次创建的业务配置一致且无测试残留。另单独运行现有 Master Data 映射初始化器重复运行测试。
+- WPI v1.0.4 已升级到 `odoo18ce_api` 与隔离验收库。WPI 12 项定向测试、Core Execution User 单项测试、Master Data initializer 单项测试均通过；顾客 API 的既有 18 项组件回归、Core 67 项和首次客户配置快照继续引用先前验收证据，未重新运行整套 94 项。
+- 原 CC-01 安装、Endpoint/身份边界、Customer 兼容性回归、数据质量检查和 HTTP Mock 约束均满足。完整 HVR 未执行并继续留在 CC-07。
+
+验收细节与日志索引见 [ATR-WPI-CC-01 §7](../implementation/ATR-WPI-CC-01.md#7-补充验证与关闭结论2026-12-04)。

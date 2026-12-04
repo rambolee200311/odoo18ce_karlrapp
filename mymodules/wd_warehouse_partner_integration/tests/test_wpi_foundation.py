@@ -1,7 +1,7 @@
 import json
 import uuid
 
-from odoo.exceptions import AccessDenied
+from odoo.exceptions import AccessDenied, AccessError, UserError, ValidationError
 from odoo.tests import HttpCase, tagged
 
 from ..hooks import post_init_hook
@@ -149,6 +149,179 @@ class TestWpiFoundation(HttpCase):
         response = self._request_endpoint("WH01", self.partner_token, self.second_project.wd_code)
         self.assertEqual(response.status_code, 501, response.text)
         self.assertEqual(response.json()["error"]["code"], "NOT_IMPLEMENTED")
+
+    def test_customer_project_scope_is_single_but_partner_can_have_multiple(self):
+        """拒绝 Customer 多 Project Scope 配置且阻断遗留多 Scope Customer 请求。"""
+        self.assertEqual(set(self.partner.scope_ids.ids), set((self.scope | self.second_scope).ids))
+        with self.assertRaises(ValidationError):
+            with self.env.cr.savepoint():
+                self.customer.write({"scope_ids": [(6, 0, (self.scope | self.second_scope).ids)]})
+        self.assertEqual(self.customer.scope_ids, self.scope)
+
+        # 升级迁移必须保留历史关联；若遗留配置违反新边界，认证时拒绝继续访问。
+        inbound = self._inbound_endpoints()
+        legacy = self.env["wd.api.core.api.user"].sudo().create({
+            "name": "WPI CC-01 legacy multi-scope Customer %s" % uuid.uuid4().hex[:8],
+            "execution_user_id": self.execution_user.id,
+            "endpoint_ids": [(6, 0, inbound.ids)],
+            "scope_ids": [(6, 0, (self.scope | self.second_scope).ids)],
+        })
+        raw_token, _expires_at = self.env["wd.api.core.token"].sudo().issue_for_user(legacy, 3600)
+        post_init_hook(self.env)
+        legacy.invalidate_recordset()
+        self.assertEqual(legacy.business_type, "customer")
+        self.assertEqual(set(legacy.scope_ids.ids), set((self.scope | self.second_scope).ids))
+        endpoint = inbound.filtered(lambda item: item.code == "IN01")
+        with self.assertRaises(AccessDenied):
+            self.env["wd.api.core.token"].sudo().authenticate(
+                raw_token, endpoint.code, endpoint.route_path, endpoint.http_method,
+                scope_refs=[{"scope_type": "project", "scope_key": self.project.wd_code}],
+            )
+
+    def test_revoked_partner_project_scope_is_rejected_immediately(self):
+        """撤销已用 Project Scope 后，紧接的真实 HTTP 请求立即被 Core 拒绝。"""
+        before = self._request_endpoint("WH01", self.partner_token, self.project.wd_code)
+        self.assertEqual(before.status_code, 501, before.text)
+        try:
+            self.scope.sudo().write({"active": False})
+            denied = self._request_endpoint("WH01", self.partner_token, self.project.wd_code)
+            self.assertEqual(denied.status_code, 403, denied.text)
+            self.assertEqual(denied.json()["error"]["code"], "AUTH02")
+        finally:
+            self.scope.sudo().write({"active": True})
+        restored = self._request_endpoint("WH01", self.partner_token, self.project.wd_code)
+        self.assertEqual(restored.status_code, 501, restored.text)
+
+    def test_execution_user_acl_and_company_record_rule_are_applied(self):
+        """WPI 复用 Core Execution User；订单 ACL 生效且公司 Record Rule 隔离数据。"""
+        company_a = self.env.ref("base.main_company")
+        company_b = self.env["res.company"].sudo().create({
+            "name": "WPI CC-01 Rule Company %s" % uuid.uuid4().hex[:6],
+        })
+        warehouse_b = self.env["stock.warehouse"].sudo().create({
+            "name": "WPI CC-01 Rule Warehouse",
+            "code": "W%04d" % (uuid.uuid4().int % 10000),
+            "company_id": company_b.id,
+        })
+        project_b = self.env["project.project"].sudo().create({
+            "name": "WPI CC-01 Rule Project",
+            "company_id": company_b.id,
+            "wd_code": "WPI-RULE-%s" % uuid.uuid4().hex[:8],
+            "wd_customer_id": self.env.ref("wd_master_data.demo_customer_a").id,
+            "wd_owner_id": self.env.ref("wd_master_data.demo_owner_a").id,
+            "wd_warehouse_id": warehouse_b.id,
+        })
+        category_b = self.env["wd.master.document.category"].sudo().create({
+            "name": "WPI CC-01 Rule Receipt",
+            "code": "WPI-R-%s" % uuid.uuid4().hex[:8],
+            "direction": "inbound",
+            "company_id": company_b.id,
+        })
+        order_a = self.env["wd.order.inbound"].sudo().create({
+            "reference": "WPI-RULE-A-%s" % uuid.uuid4().hex[:8],
+            "company_id": company_a.id,
+            "project_id": self.project.id,
+            "warehouse_id": self.project.wd_warehouse_id.id,
+            "receipt_category_id": self.env.ref("wd_master_data.demo_inbound_category").id,
+        })
+        order_b = self.env["wd.order.inbound"].sudo().create({
+            "reference": "WPI-RULE-B-%s" % uuid.uuid4().hex[:8],
+            "company_id": company_b.id,
+            "project_id": project_b.id,
+            "warehouse_id": warehouse_b.id,
+            "receipt_category_id": category_b.id,
+        })
+        execution_user = self.env["res.users"].sudo().create({
+            "name": "WPI CC-01 Restricted Execution User",
+            "login": "wpi-rule-%s" % uuid.uuid4().hex[:10],
+            "company_id": company_a.id,
+            "company_ids": [(6, 0, [company_a.id])],
+            "groups_id": [(6, 0, [self.env.ref("wd_order_management.group_wd_order_user").id])],
+        })
+        api_user = self.env["wd.api.core.api.user"].sudo().create({
+            "name": "WPI CC-01 Restricted Execution API User",
+            "execution_user_id": execution_user.id,
+            "business_type": "warehouse_partner",
+        })
+        execution_model = api_user._model_as_execution_user("wd.order.inbound")
+        self.assertEqual(execution_model.env.uid, execution_user.id)
+        self.assertFalse(execution_model.env.su)
+        self.assertTrue(execution_model.has_access("read"))
+        visible_order_ids = set(execution_model.search([("id", "in", [order_a.id, order_b.id])]).ids)
+        self.assertEqual(visible_order_ids, {order_a.id})
+
+    def test_project_owner_warehouse_mismatch_is_rejected_by_shared_order_service(self):
+        """现有订单服务拒绝授权 Project 与 Owner、Warehouse 或订单归属不一致。"""
+        project_a = self.project
+        project_b = self.second_project
+        owner_a = self.env.ref("wd_master_data.demo_owner_a")
+        owner_b = self.env.ref("wd_master_data.demo_owner_b")
+        warehouse_a = self.env.ref("wd_master_data.demo_warehouse_a")
+        warehouse_b = self.env.ref("wd_master_data.demo_warehouse_b")
+        service = self.env["wd.order.api.service"]
+        context = {"scope_ids": [self.scope.id]}
+        with self.assertRaises(UserError):
+            service._resolve_project_scope({
+                "project_code": project_a.wd_code,
+                "owner_code": owner_b.wd_owner_code,
+                "warehouse_code": warehouse_a.code,
+            }, context)
+        with self.assertRaises(UserError):
+            service._resolve_project_scope({
+                "project_code": project_a.wd_code,
+                "owner_code": owner_a.wd_owner_code,
+                "warehouse_code": warehouse_b.code,
+            }, context)
+        order_a = self.env["wd.order.inbound"].sudo().create({
+            "reference": "WPI-MAP-%s" % uuid.uuid4().hex[:8],
+            "company_id": project_a.company_id.id,
+            "project_id": project_a.id,
+            "warehouse_id": warehouse_a.id,
+            "receipt_category_id": self.env.ref("wd_master_data.demo_inbound_category").id,
+        })
+        with self.assertRaises(AccessError):
+            service._require_scoped_order(
+                order_a, project_b, owner_b, warehouse_b, {"reference": order_a.reference},
+            )
+
+    def test_test_scope_data_can_be_initialized_cleaned_and_reinitialized(self):
+        """测试 Scope/User 初始化、显式清理及再次初始化后配置一致且无残留。"""
+        scope_key = "WPI-REPEAT-%s" % uuid.uuid4().hex[:10]
+        scope_model = self.env["wd.api.core.scope"].sudo()
+        user_model = self.env["wd.api.core.api.user"].sudo()
+
+        def initialize_fixture():
+            scope = scope_model.create({
+                "name": "WPI CC-01 repeatable fixture",
+                "scope_type": "project",
+                "scope_key": scope_key,
+            })
+            user = user_model.create({
+                "name": "WPI CC-01 repeatable user",
+                "execution_user_id": self.execution_user.id,
+                "business_type": "warehouse_partner",
+                "endpoint_ids": [(6, 0, self.partner_endpoints.ids)],
+                "scope_ids": [(6, 0, scope.ids)],
+            })
+            return scope, user
+
+        first_scope, first_user = initialize_fixture()
+        expected = (first_scope.scope_type, first_scope.scope_key, first_user.business_type,
+                    set(first_user.endpoint_ids.ids), set(first_user.scope_ids.ids))
+        first_user.unlink()
+        first_scope.unlink()
+        self.assertFalse(scope_model.search([("scope_key", "=", scope_key)]))
+        self.assertFalse(user_model.search([("name", "=", "WPI CC-01 repeatable user")]))
+
+        second_scope, second_user = initialize_fixture()
+        actual = (second_scope.scope_type, second_scope.scope_key, second_user.business_type,
+                  set(second_user.endpoint_ids.ids), set(second_user.scope_ids.ids))
+        self.assertEqual(actual[:3], expected[:3])
+        self.assertEqual(actual[3], expected[3])
+        self.assertEqual(actual[4], {second_scope.id})
+        second_user.unlink()
+        second_scope.unlink()
+        self.assertFalse(scope_model.search([("scope_key", "=", scope_key)]))
 
     def test_endpoint_authentication_rejects_wrong_identity_and_scope(self):
         """无 Token、Customer 身份和未授权 Project 均按 Core 认证/授权错误拒绝。"""

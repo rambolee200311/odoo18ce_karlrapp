@@ -7,8 +7,8 @@
 | 项目 | Warehouse Partner Integration |
 | CC | WPI-CC-01 |
 | 基线 | SRS v1.0.0、TDD v1.0、Warehouse Partner API Contract v1.0、Implementation Plan v1.0（均 Frozen） |
-| CC 状态 | 评审已通过；实施完成，提交验收 |
-| 模块 | `wd_warehouse_partner_integration 18.0.1.0.3` |
+| CC 状态 | **Closed — 原验收要求满足** |
+| 模块 | `wd_warehouse_partner_integration 18.0.1.0.4` |
 | 验收日期 | 2026-12-04 |
 | 完整 HVR | 未执行 |
 | 实施交接 | [IHR-WPI-CC-01](./IHR-WPI-CC-01.md) |
@@ -27,8 +27,8 @@ WPI 在 addon 自有 `config/api_core/registry.json` 注册了八个冻结路径
 
 | 数据库 | 安装结果 | 核验 |
 |---|---|---|
-| `odoo18ce_api` | WPI `18.0.1.0.3` 已安装；Core `18.0.1.0.15`、Master Data `18.0.1.0.4`、Order Management `18.0.1.0.5` 保持原版本 | Odoo ORM 确认 8 个 WH Endpoint 均存在且 `protocol_available=True`；WPI Event Type 数为 0 |
-| `odoo18ce_wpi_cc01_clean_20261204_0844` | WPI `18.0.1.0.3` 与依赖模块安装成功 | 干净隔离库用于 WPI/Core/Customer 测试；没有运行完整 HVR |
+| `odoo18ce_api` | 当前 WPI `18.0.1.0.4` 已安装（主体验收时为 `.3`）；Core `18.0.1.0.15`、Master Data `18.0.1.0.4`、Order Management `18.0.1.0.5` 保持原版本 | Odoo ORM 确认 8 个 WH Endpoint 均存在且 `protocol_available=True`；WPI Event Type 数为 0 |
+| `odoo18ce_wpi_cc01_clean_20261204_0844` | 当前 WPI `18.0.1.0.4` 已安装（主体验收时为 `.3`） | 隔离验收库用于 WPI/Core/Customer 定向测试；没有运行完整 HVR |
 | 本地 Odoo 8099 | 用户服务已占用端口；`/web/login` 返回 HTTP 200，未认证的 WH01 请求返回 HTTP 401 / `AUTH01` | 确认正在运行的服务加载了 WPI 路由；未停止或重启既有服务 |
 
 现有开发库此前存在订单和库存历史数据。首轮在该库运行依赖全量 Customer 测试时，两个既有 Order Management 测试的全库数量断言分别受到历史库存/Delivery 记录影响（实测 5 对期望 4、12 对期望 6）；未修改这些业务模块。随后在干净隔离库完成 Customer 回归并通过。WPI 测试夹具发现的问题已修正后纳入最终通过结果。
@@ -100,3 +100,41 @@ Core 模块统计 **67 项测试，0 failed、0 error**；Odoo 测试结果为 `
 - 未执行完整业务 HVR，未启动 CC-02 至 CC-07，未发布 Developer Portal。
 
 以上事项按冻结 CC 划分留待后续工作包。
+
+## 7. 补充验证与关闭结论（2026-12-04）
+
+本次按五项指定验收点复核既有证据，并只补跑缺口所需测试。没有重跑完整 94 项，没有执行 HVR。
+
+| 验收点 | 现有/补充证据 | 结果 |
+|---|---|---|
+| Customer 多 Project Scope 配置拒绝 | WPI `test_customer_project_scope_is_single_but_partner_can_have_multiple` 尝试给 Customer 增加第二个 Project Scope，断言事务回滚且原单 Scope 不变；同一测试建立迁移前未分类的多 Scope Customer，确认迁移保留 Scope 关系但 IN01 认证以 `AUTH02` 拒绝。Partner 两个 Scope 仍可用 | **PASS** |
+| Partner Scope 撤销后立即拒绝 | WPI `test_revoked_partner_project_scope_is_rejected_immediately` 真实调用 WH01；Scope active 变为 false 后紧接 HTTP 请求返回 403 / `AUTH02`；恢复后得到 CC-01 的 501 占位响应 | **PASS** |
+| Execution User ACL / Record Rule | Core `test_required_execution_user_and_execution_identity_audit` 单项重跑：Execution User 身份、`env.su=False`、审计用户及无 ACL 时 AccessError；WPI `test_execution_user_acl_and_company_record_rule_are_applied`：Order User 具有读取 ACL，Order Management 公司 Record Rule 隐藏另一公司的 Inbound Order | **PASS** |
+| Project / Owner / Warehouse 不一致拒绝 | WPI `test_project_owner_warehouse_mismatch_is_rejected_by_shared_order_service` 对共享服务传入 Owner 错配、Warehouse 错配和跨 Project 订单对象，分别断言拒绝。WPI CC-01 路由仍无业务 Handler，故此证据验证现有复用业务服务，不声称 WH API 已完成处理 | **PASS（复用服务）** |
+| 测试数据初始化、清理、再初始化 | WPI `test_test_scope_data_can_be_initialized_cleaned_and_reinitialized` 实际创建 Scope/API User，删除并确认无残留，再初始化相同配置并再次清理；Master Data `test_standard_demo_data_and_mapping_initializer_are_repeatable` 单项重跑并检查标准产品映射重复初始化后数量不变 | **PASS** |
+
+### 7.1 定向执行记录
+
+| 环境/执行 | 命令范围 | 结果 | 日志 |
+|---|---|---|---|
+| 隔离库 `odoo18ce_wpi_cc01_clean_20261204_0844` | WPI addon 升级并运行 `/wd_warehouse_partner_integration` | 12 tests，0 failed、0 error；包含真实 HTTP Scope 撤销请求和全部新增断言 | `/tmp/wpi_cc01_targeted_recheck_final.log` |
+| 同一隔离库 | 仅运行 Core `TestApiCoreIdentity.test_required_execution_user_and_execution_identity_audit` | 1 test，0 failed、0 error | `/tmp/wpi_cc01_core_acl_targeted.log` |
+| 同一隔离库 | 仅运行 Master Data `TestWdMasterData.test_standard_demo_data_and_mapping_initializer_are_repeatable` | 1 test，0 failed、0 error | `/tmp/wpi_cc01_master_data_repeatability_targeted.log` |
+| `odoo18ce_api` | CLI 升级 WPI addon 并用 Odoo ORM 读取 `latest_version` | 模块升级成功，ORM 返回 `18.0.1.0.4`；升级日志无 ERROR/CRITICAL/Traceback | `/tmp/wpi_cc01_api_upgrade_v104.log` |
+
+复现命令（只选择以下 WPI/Core/Master Data 定向测试）：
+
+```sh
+./venv/bin/python odoo-bin -c odoo.conf -d odoo18ce_wpi_cc01_clean_20261204_0844 -u wd_warehouse_partner_integration --test-enable --test-tags /wd_warehouse_partner_integration --stop-after-init --http-port=0 --gevent-port=0 --workers=0 --logfile=/tmp/wpi_cc01_targeted_recheck_final.log --log-level=info --log-handler=odoo.tests:INFO
+./venv/bin/python odoo-bin -c odoo.conf -d odoo18ce_wpi_cc01_clean_20261204_0844 -u wd_api_integration_core --test-enable --test-tags /wd_api_integration_core:TestApiCoreIdentity.test_required_execution_user_and_execution_identity_audit --stop-after-init --http-port=0 --gevent-port=0 --workers=0 --logfile=/tmp/wpi_cc01_core_acl_targeted.log --log-level=info --log-handler=odoo.tests:INFO
+./venv/bin/python odoo-bin -c odoo.conf -d odoo18ce_wpi_cc01_clean_20261204_0844 -u wd_master_data --test-enable --test-tags /wd_master_data:TestWdMasterData.test_standard_demo_data_and_mapping_initializer_are_repeatable --stop-after-init --http-port=0 --gevent-port=0 --workers=0 --logfile=/tmp/wpi_cc01_master_data_repeatability_targeted.log --log-level=info --log-handler=odoo.tests:INFO
+./venv/bin/python odoo-bin -c odoo.conf -d odoo18ce_api -u wd_warehouse_partner_integration --stop-after-init --http-port=0 --gevent-port=0 --workers=0 --logfile=/tmp/wpi_cc01_api_upgrade_v104.log --log-level=info
+```
+
+既有证据继续有效：CC-01 前序验收的 Customer/Order Management 18 项组件回归和 Core 67 项回归均通过；两个既有 Customer API User 的凭据摘要、Token、Endpoint、Scope、Execution User 及 Active 快照一致。以上既有证据未重跑。测试 Odoo 进程以随机 HTTP 端口运行并正常关闭；用户现有 8099 服务仍返回 `/web/login` HTTP 200，未停止或重启。XML-RPC 应用用户登录仍不可用，因此模块升级通过 CLI 执行，未重置凭据。
+
+### 7.2 关闭结论
+
+五项指定检查均 PASS，原 CC-01 冻结范围内安装、身份/Endpoint/Scope、升级兼容、测试数据可重复、ACL/Record Rule、组件集成与 Customer 兼容要求均有行为证据。没有待处理的 CC-01 验收缺口。完整 HVR 仍为 NOT RUN，并按冻结计划留给 WPI-CC-07；这不阻止 CC-01 关闭。
+
+**WPI-CC-01：Closed。**

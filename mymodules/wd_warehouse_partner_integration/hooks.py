@@ -22,4 +22,5 @@ def post_init_hook(env):
         ("endpoint_ids", "in", inbound_endpoints.ids),
     ])
     if legacy_users:
-        legacy_users.write({"business_type": "customer"})
+        # 保留升级前全部 Scope 关系；后续配置写入及认证仍执行 Customer 单 Project 规则。
+        legacy_users.with_context(wpi_preserve_legacy_scope=True).write({"business_type": "customer"})
