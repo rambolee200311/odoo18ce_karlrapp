@@ -1,5 +1,6 @@
 import json
 import uuid
+from urllib.parse import urlencode
 
 from odoo.exceptions import AccessDenied, AccessError, UserError, ValidationError
 from odoo.tests import HttpCase, tagged
@@ -30,7 +31,16 @@ class TestWpiFoundation(HttpCase):
         cls.env["wd.api.core.configuration"].sudo().synchronize_registry()
         cls.project = cls.env.ref("wd_master_data.demo_project_a")
         cls.second_project = cls.env.ref("wd_master_data.demo_project_b")
-        cls.execution_user = cls.env.ref("base.user_admin")
+        cls.execution_user = cls.env["res.users"].sudo().create({
+            "name": "WPI CC-02 Authorized Execution User",
+            "login": "wpi-cc02-%s" % uuid.uuid4().hex[:10],
+            "company_id": cls.env.company.id,
+            "company_ids": [(6, 0, cls.env.company.ids)],
+            "groups_id": [(6, 0, [
+                cls.env.ref("wd_order_management.group_wd_order_user").id,
+                cls.env.ref("wd_master_data.group_master_data_user").id,
+            ])],
+        })
         cls.scope = cls.env["wd.api.core.scope"].sudo().search([
             ("scope_type", "=", "project"), ("scope_key", "=", cls.project.wd_code),
         ], limit=1)
@@ -97,6 +107,92 @@ class TestWpiFoundation(HttpCase):
         payload = {"project_code": project_code} if project_code else {}
         return self.url_open(path, data=json.dumps(payload), headers=headers)
 
+    def _request_query(self, code, token, params):
+        """通过真实 HTTP GET 路由提交查询参数并返回 Core Envelope。"""
+        _method, path = _ENDPOINTS[code]
+        query = urlencode(params)
+        return self.url_open(
+            path + ("?" + query if query else ""),
+            headers={"Authorization": "Bearer %s" % token},
+        )
+
+    def _new_lot_tracked_product(self):
+        """为分页/精确维度测试建立 Owner 唯一映射的批次追踪产品。"""
+        suffix = uuid.uuid4().hex[:10]
+        product = self.env["product.template"].sudo().create({
+            "name": "WPI CC-02 Product %s" % suffix,
+            "type": "consu",
+            "is_storable": True,
+            "tracking": "lot",
+            "uom_id": self.env.ref("uom.product_uom_unit").id,
+            "uom_po_id": self.env.ref("uom.product_uom_unit").id,
+            "categ_id": self.env.ref("wd_master_data.demo_product_category").id,
+        }).product_variant_id
+        mapping = self.env["wd.master.owner.product"].sudo().create({
+            "owner_id": self.project.wd_owner_id.id,
+            "owner_product_code": "WPI-CC02-%s" % suffix,
+            "product_id": product.id,
+            "owner_product_name": product.display_name,
+            "active": True,
+        })
+        return product, mapping
+
+    def _receive_lot_product(self, product, mapping, package_flags=None):
+        """经原生 Inbound Picking 实际收货，建立固定的三个 Lot 库存维度。"""
+        package_flags = package_flags or [False, True, True]
+        suffix = uuid.uuid4().hex[:8]
+        order = self.env["wd.order.inbound"].sudo().create({
+            "reference": "WPI-CC02-IN-%s" % suffix,
+            "company_id": self.project.company_id.id,
+            "project_id": self.project.id,
+            "warehouse_id": self.project.wd_warehouse_id.id,
+            "receipt_category_id": self.env.ref("wd_master_data.demo_inbound_category").id,
+        })
+        self.env["wd.order.inbound.line"].sudo().create({
+            "order_id": order.id, "product_id": product.id, "quantity": 3,
+        })
+        order.action_confirm()
+        order.action_inspection_complete()
+        order.action_create_receipt()
+        picking = order.picking_id
+        move = picking.move_ids.filtered(lambda item: item.product_id == product)[:1]
+        lots = self.env["stock.lot"].sudo().create([
+            {"name": "WPI-CC02-LOT-%s-%s" % (suffix, index), "product_id": product.id,
+             "company_id": self.project.company_id.id}
+            for index in range(1, 4)
+        ])
+        packages = []
+        for index, has_package in enumerate(package_flags, 1):
+            packages.append(self.env["stock.quant.package"].sudo().create({
+                "name": "WPI-CC02-PKG-%s-%s" % (suffix, index),
+                "company_id": self.project.company_id.id,
+            }) if has_package else self.env["stock.quant.package"])
+        existing_lines = move.move_line_ids.sorted("id")
+        for index, lot in enumerate(lots):
+            values = {
+                "product_id": product.id,
+                "product_uom_id": product.uom_id.id,
+                "quantity": 1.0,
+                "location_id": picking.location_id.id,
+                "location_dest_id": self.project.wd_warehouse_id.lot_stock_id.id,
+                "owner_id": self.project.wd_owner_id.id,
+                "lot_id": lot.id,
+                "result_package_id": packages[index].id if packages[index] else False,
+                "picked": True,
+            }
+            if index < len(existing_lines):
+                existing_lines[index].write(values)
+            else:
+                self.env["stock.move.line"].sudo().create({
+                    **values, "picking_id": picking.id, "move_id": move.id,
+                })
+        if len(existing_lines) > len(lots):
+            existing_lines[len(lots):].filtered(lambda line: not line.quantity).unlink()
+        move.picked = True
+        picking.button_validate()
+        order.action_putaway_complete()
+        return order, lots, packages
+
     def test_registry_contains_all_eight_http_contract_endpoints_without_new_events(self):
         """断言八个路由方法/路径与冻结契约一致，WPI 不注册合作仓 Webhook Event。"""
         runtime = self.env["wd.api.core.configuration"].sudo().get_runtime_config()
@@ -113,8 +209,8 @@ class TestWpiFoundation(HttpCase):
         ]
         self.assertEqual(wpi_event_codes, [])
 
-    def test_all_partner_routes_authenticate_then_return_explicit_not_implemented(self):
-        """真实调用八个 HTTP 路由，授权成功只返回 501 且不生成业务副作用。"""
+    def test_partner_routes_run_cc02_queries_and_keep_later_apis_unimplemented(self):
+        """真实调用八个路由：CC-02 查询成功，其余未实施接口明确返回 501。"""
         before_orders = sum(self.env[model].sudo().search_count([]) for model in (
             "wd.order.inbound", "wd.order.outbound", "wd.order.transfer", "wd.order.stocktake",
         ))
@@ -123,9 +219,12 @@ class TestWpiFoundation(HttpCase):
         before_events = self.env["wd.api.core.webhook.event"].sudo().search_count([])
         for code in _ENDPOINTS:
             response = self._request_endpoint(code, self.partner_token, self.project.wd_code)
+            if code in {"WH01", "WH02", "WH04"}:
+                self.assertNotEqual(response.status_code, 501, "%s: %s" % (code, response.text))
+                self.assertNotEqual(response.json().get("error", {}).get("code"), "NOT_IMPLEMENTED")
+                continue
             self.assertEqual(response.status_code, 501, "%s: %s" % (code, response.text))
             self.assertEqual(response.json()["error"]["code"], "NOT_IMPLEMENTED")
-            self.assertIn("not implemented in WPI-CC-01", response.json()["error"]["message"])
             self.assertNotIn("data", response.json())
         after_orders = sum(self.env[model].sudo().search_count([]) for model in (
             "wd.order.inbound", "wd.order.outbound", "wd.order.transfer", "wd.order.stocktake",
@@ -134,21 +233,320 @@ class TestWpiFoundation(HttpCase):
         self.assertEqual(self.env["stock.picking"].sudo().search_count([]), before_pickings)
         self.assertEqual(self.env["stock.quant"].sudo().search_count([]), before_quants)
         self.assertEqual(self.env["wd.api.core.webhook.event"].sudo().search_count([]), before_events)
+        unimplemented_codes = set(_ENDPOINTS) - {"WH01", "WH02", "WH04"}
         logs = self.env["wd.api.core.api.log"].sudo().search([
-            ("endpoint_code", "in", list(_ENDPOINTS)),
+            ("endpoint_code", "in", list(unimplemented_codes)),
             ("api_user_id", "=", self.partner.id),
             ("error_code", "=", "NOT_IMPLEMENTED"),
         ])
-        self.assertEqual(set(logs.mapped("endpoint_code")), set(_ENDPOINTS))
-        self.assertGreaterEqual(len(logs), 8)
+        self.assertEqual(set(logs.mapped("endpoint_code")), unimplemented_codes)
+        self.assertGreaterEqual(len(logs), len(unimplemented_codes))
         self.assertEqual(set(logs.mapped("result")), {"error"})
         self.assertEqual(set(logs.mapped("http_status")), {501})
+
+    def test_wh01_keyset_pages_are_stable_complete_and_filterable(self):
+        """真实 HTTP 分页覆盖静态库存集，断言稳定排序、无重复/遗漏及查询绑定。"""
+        product, mapping = self._new_lot_tracked_product()
+        _order, lots, packages = self._receive_lot_product(product, mapping)
+        reservation = self.env["wd.order.outbound"].sudo().create({
+            "reference": "WPI-CC02-RES-%s" % uuid.uuid4().hex[:8],
+            "company_id": self.project.company_id.id,
+            "project_id": self.project.id,
+            "warehouse_id": self.project.wd_warehouse_id.id,
+            "delivery_category_id": self.env.ref("wd_master_data.demo_outbound_category").id,
+        })
+        self.env["wd.order.outbound.line"].sudo().create({
+            "order_id": reservation.id, "product_id": product.id, "quantity": 1,
+        })
+        reservation.action_confirm()
+        reservation.action_create_delivery()
+        reserved_quants = self.env["stock.quant"].sudo().search([
+            ("product_id", "=", product.id), ("owner_id", "=", self.project.wd_owner_id.id),
+            ("location_id", "child_of", self.project.wd_warehouse_id.view_location_id.id),
+        ])
+        self.assertGreater(sum(reserved_quants.mapped("reserved_quantity")), 0)
+        base_query = {
+            "project_code": self.project.wd_code,
+            "product_code": mapping.owner_product_code,
+            "page_size": 1,
+        }
+        quant_model = self.env["stock.quant"].sudo()
+        before = quant_model.search([("product_id", "=", product.id)]).read([
+            "quantity", "reserved_quantity", "product_id", "location_id", "lot_id", "package_id",
+        ])
+
+        first = self._request_query("WH01", self.partner_token, base_query)
+        self.assertEqual(first.status_code, 200, first.text)
+        first_data = first.json()["data"]
+        self.assertEqual(len(first_data["items"]), 1)
+        self.assertTrue(first_data["next_cursor"])
+        second = self._request_query("WH01", self.partner_token, {
+            **base_query, "cursor": first_data["next_cursor"],
+        })
+        self.assertEqual(second.status_code, 200, second.text)
+        second_data = second.json()["data"]
+        self.assertEqual(len(second_data["items"]), 1)
+        self.assertTrue(second_data["next_cursor"])
+        third = self._request_query("WH01", self.partner_token, {
+            **base_query, "cursor": second_data["next_cursor"],
+        })
+        self.assertEqual(third.status_code, 200, third.text)
+        third_data = third.json()["data"]
+        self.assertEqual(len(third_data["items"]), 1)
+        self.assertIsNone(third_data["next_cursor"])
+
+        items = first_data["items"] + second_data["items"] + third_data["items"]
+        keys = [(
+            item["product_code"], item["location_name"], item["package_code"] or "", item["lot_name"] or "",
+        ) for item in items]
+        self.assertEqual(keys, sorted(keys))
+        self.assertEqual(len(keys), len(set(keys)))
+        self.assertEqual(set(item["lot_name"] for item in items), set(lot.name for lot in lots))
+        self.assertEqual(len(items), 3)
+        self.assertEqual(sum(item["quantity"] for item in items), 3)
+        self.assertEqual(sum(item["quantity"] for item in items), sum(reserved_quants.mapped("quantity")))
+
+        filtered = self._request_query("WH01", self.partner_token, {
+            **base_query, "lot_name": lots[0].name, "package_code": "",
+        })
+        self.assertEqual(filtered.status_code, 400, filtered.text)
+        exact_filter = self._request_query("WH01", self.partner_token, {
+            "project_code": self.project.wd_code,
+            "product_code": mapping.owner_product_code,
+            "lot_name": lots[0].name,
+            "page_size": 10,
+        })
+        self.assertEqual(exact_filter.status_code, 200, exact_filter.text)
+        self.assertEqual([item["lot_name"] for item in exact_filter.json()["data"]["items"]], [lots[0].name])
+        location_filter = self._request_query("WH01", self.partner_token, {
+            "project_code": self.project.wd_code,
+            "product_code": mapping.owner_product_code,
+            "location": self.project.wd_warehouse_id.lot_stock_id.complete_name,
+            "page_size": 10,
+        })
+        self.assertEqual(location_filter.status_code, 200, location_filter.text)
+        self.assertEqual(len(location_filter.json()["data"]["items"]), 3)
+        package_filter = self._request_query("WH01", self.partner_token, {
+            "project_code": self.project.wd_code,
+            "product_code": mapping.owner_product_code,
+            "package_code": packages[1].name,
+            "page_size": 10,
+        })
+        self.assertEqual(package_filter.status_code, 200, package_filter.text)
+        self.assertEqual(len(package_filter.json()["data"]["items"]), 1)
+        self.assertEqual(package_filter.json()["data"]["items"][0]["quantity"], 1)
+
+        mismatched = self._request_query("WH01", self.partner_token, {
+            **base_query, "page_size": 2, "cursor": first_data["next_cursor"],
+        })
+        self.assertEqual(mismatched.status_code, 400, mismatched.text)
+        self.assertEqual(mismatched.json()["error"]["code"], "BUS01")
+        mismatched_filter = self._request_query("WH01", self.partner_token, {
+            **base_query, "lot_name": lots[1].name, "cursor": first_data["next_cursor"],
+        })
+        self.assertEqual(mismatched_filter.status_code, 400, mismatched_filter.text)
+        self.assertEqual(mismatched_filter.json()["error"]["code"], "BUS01")
+        tampered_cursor = first_data["next_cursor"][:-1] + ("A" if first_data["next_cursor"][-1] != "A" else "B")
+        tampered = self._request_query("WH01", self.partner_token, {
+            **base_query, "cursor": tampered_cursor,
+        })
+        self.assertEqual(tampered.status_code, 400, tampered.text)
+        self.assertEqual(tampered.json()["error"]["code"], "BUS01")
+        after = quant_model.search([("product_id", "=", product.id)]).read([
+            "quantity", "reserved_quantity", "product_id", "location_id", "lot_id", "package_id",
+        ])
+        self.assertEqual(after, before)
+
+    def test_wh04_respects_execution_user_order_acl(self):
+        """真实 WH04 HTTP 请求在 Execution User 缺少订单 ACL 时返回 Core AUTH02。"""
+        restricted_user = self.env["res.users"].sudo().create({
+            "name": "WPI CC-02 Restricted Execution User",
+            "login": "wpi-cc02-restricted-%s" % uuid.uuid4().hex[:8],
+            "company_id": self.project.company_id.id,
+            "company_ids": [(6, 0, [self.project.company_id.id])],
+            "groups_id": [(6, 0, [self.env.ref("base.group_user").id])],
+        })
+        api_user, token = self._make_api_user(
+            "warehouse_partner", self.partner_endpoints, self.scope,
+        )
+        api_user.sudo().write({"execution_user_id": restricted_user.id})
+        order = self.env["wd.order.inbound"].sudo().create({
+            "reference": "WPI-CC02-ACL-%s" % uuid.uuid4().hex[:8],
+            "company_id": self.project.company_id.id,
+            "project_id": self.project.id,
+            "warehouse_id": self.project.wd_warehouse_id.id,
+            "receipt_category_id": self.env.ref("wd_master_data.demo_inbound_category").id,
+        })
+        response = self._request_query("WH04", token, {
+            "project_code": self.project.wd_code,
+            "order_type": "inbound",
+            "reference": order.reference,
+        })
+        self.assertEqual(response.status_code, 403, response.text)
+        self.assertEqual(response.json()["error"]["code"], "AUTH02")
+
+    def test_wh02_omitted_lot_and_package_match_only_null_dimensions(self):
+        """精确匹配 Lot/Package；省略任一维度时只允许匹配该维度为空的库存。"""
+        product, mapping = self._new_lot_tracked_product()
+        _order, lots, packages = self._receive_lot_product(product, mapping)
+        location = self.project.wd_warehouse_id.lot_stock_id.complete_name
+        common = {
+            "project_code": self.project.wd_code,
+            "product_code": mapping.owner_product_code,
+            "location": location,
+        }
+
+        exact_unpacked = self._request_query("WH02", self.partner_token, {
+            **common, "lot_name": lots[0].name,
+        })
+        self.assertEqual(exact_unpacked.status_code, 200, exact_unpacked.text)
+        self.assertEqual(exact_unpacked.json()["data"]["item"]["lot_name"], lots[0].name)
+        self.assertIsNone(exact_unpacked.json()["data"]["item"]["package_code"])
+
+        wrong_package = self._request_query("WH02", self.partner_token, {
+            **common, "lot_name": lots[0].name, "package_code": packages[1].name,
+        })
+        self.assertEqual(wrong_package.status_code, 200, wrong_package.text)
+        self.assertIsNone(wrong_package.json()["data"]["item"])
+
+        omitted_lot = self._request_query("WH02", self.partner_token, {
+            **common, "package_code": packages[1].name,
+        })
+        self.assertEqual(omitted_lot.status_code, 200, omitted_lot.text)
+        self.assertIsNone(omitted_lot.json()["data"]["item"])
+
+        exact_packed = self._request_query("WH02", self.partner_token, {
+            **common, "lot_name": lots[1].name, "package_code": packages[1].name,
+        })
+        self.assertEqual(exact_packed.status_code, 200, exact_packed.text)
+        self.assertEqual(exact_packed.json()["data"]["item"]["package_code"], packages[1].name)
+
+    def test_wh04_serializes_all_order_types_and_reads_only_existing_facts(self):
+        """真实 HTTP 单笔查询覆盖四类订单、计划行、已有作业及越权隐藏。"""
+        product, mapping = self._new_lot_tracked_product()
+        inbound, _lots, _packages = self._receive_lot_product(product, mapping)
+        outbound = self.env["wd.order.outbound"].sudo().create({
+            "reference": "WPI-CC02-OUT-%s" % uuid.uuid4().hex[:8],
+            "company_id": self.project.company_id.id,
+            "project_id": self.project.id,
+            "warehouse_id": self.project.wd_warehouse_id.id,
+            "delivery_category_id": self.env.ref("wd_master_data.demo_outbound_category").id,
+        })
+        self.env["wd.order.outbound.line"].sudo().create({
+            "order_id": outbound.id, "product_id": product.id, "quantity": 2,
+        })
+        transfer = self.env["wd.order.transfer"].sudo().create({
+            "reference": "WPI-CC02-TR-%s" % uuid.uuid4().hex[:8],
+            "company_id": self.project.company_id.id,
+            "project_id": self.project.id,
+            "warehouse_id": self.project.wd_warehouse_id.id,
+        })
+        destination = self.env["stock.location"].sudo().create({
+            "name": "WPI CC-02 Destination %s" % uuid.uuid4().hex[:6],
+            "location_id": self.project.wd_warehouse_id.lot_stock_id.id,
+            "usage": "internal",
+            "company_id": self.project.company_id.id,
+        })
+        self.env["wd.order.transfer.line"].sudo().create({
+            "order_id": transfer.id, "product_id": product.id, "quantity": 1,
+            "source_location_id": self.project.wd_warehouse_id.lot_stock_id.id,
+            "destination_location_id": destination.id,
+        })
+        stocktake = self.env["wd.order.stocktake"].sudo().create({
+            "reference": "WPI-CC02-ST-%s" % uuid.uuid4().hex[:8],
+            "company_id": self.project.company_id.id,
+            "project_id": self.project.id,
+            "warehouse_id": self.project.wd_warehouse_id.id,
+        })
+        self.env["wd.order.stocktake.line"].sudo().create({
+            "order_id": stocktake.id,
+            "product_id": product.id,
+            "location_id": self.project.wd_warehouse_id.lot_stock_id.id,
+            "lot_id": self.env["stock.lot"].sudo().search([("product_id", "=", product.id)], limit=1).id,
+            "counted_quantity": 2,
+        })
+        foreign = self.env["wd.order.inbound"].sudo().create({
+            "reference": "WPI-CC02-FOREIGN-%s" % uuid.uuid4().hex[:8],
+            "company_id": self.second_project.company_id.id,
+            "project_id": self.second_project.id,
+            "warehouse_id": self.second_project.wd_warehouse_id.id,
+            "receipt_category_id": self.env.ref("wd_master_data.demo_inbound_category").id,
+        })
+
+        before = {
+            "operations": self.env["wd.order.operation"].sudo().search_count([]),
+            "quants": self.env["stock.quant"].sudo().search_count([]),
+            "moves": self.env["stock.move"].sudo().search_count([]),
+            "move_lines": self.env["stock.move.line"].sudo().search_count([]),
+            "events": self.env["wd.api.core.webhook.event"].sudo().search_count([]),
+            "deliveries": self.env["wd.api.core.webhook.delivery"].sudo().search_count([]),
+            "orders": sum(self.env[model].sudo().search_count([]) for model in (
+                "wd.order.inbound", "wd.order.outbound", "wd.order.transfer", "wd.order.stocktake",
+            )),
+        }
+        expected = {
+            "inbound": inbound,
+            "outbound": outbound,
+            "transfer": transfer,
+            "stocktake": stocktake,
+        }
+        for order_type, order in expected.items():
+            response = self._request_query("WH04", self.partner_token, {
+                "project_code": self.project.wd_code,
+                "order_type": order_type,
+                "reference": order.reference,
+            })
+            self.assertEqual(response.status_code, 200, "%s: %s" % (order_type, response.text))
+            serialized = response.json()["data"]["order"]
+            self.assertEqual(serialized["order_type"], order_type)
+            self.assertEqual(serialized["project_code"], self.project.wd_code)
+            self.assertEqual(serialized["owner_code"], self.project.wd_owner_id.wd_owner_code)
+            self.assertEqual(serialized["warehouse_code"], self.project.wd_warehouse_id.code)
+        inbound_result = self._request_query("WH04", self.partner_token, {
+            "project_code": self.project.wd_code,
+            "order_type": "inbound",
+            "reference": inbound.reference,
+        }).json()["data"]["order"]
+        self.assertEqual(inbound_result["planned_lines"][0]["planned_quantity"], 3)
+        self.assertEqual([operation["operation_code"] for operation in inbound_result["operations"]], [
+            "inspection", "putaway",
+        ])
+        self.assertEqual(inbound_result["operations"][0]["operator_code"], None)
+        self.assertEqual(len(inbound_result["operations"][1]["details"]), 3)
+        self.assertEqual(inbound_result["operations"][1]["details"][0]["quantity"], 1)
+
+        stocktake_result = self._request_query("WH04", self.partner_token, {
+            "project_code": self.project.wd_code,
+            "order_type": "stocktake",
+            "reference": stocktake.reference,
+        }).json()["data"]["order"]
+        self.assertIsNone(stocktake_result["planned_lines"][0]["planned_quantity"])
+
+        denied = self._request_query("WH04", self.partner_token, {
+            "project_code": self.project.wd_code,
+            "order_type": "inbound",
+            "reference": foreign.reference,
+        })
+        self.assertEqual(denied.status_code, 400, denied.text)
+        self.assertEqual(denied.json()["error"]["code"], "BUS01")
+        after = {
+            "operations": self.env["wd.order.operation"].sudo().search_count([]),
+            "quants": self.env["stock.quant"].sudo().search_count([]),
+            "moves": self.env["stock.move"].sudo().search_count([]),
+            "move_lines": self.env["stock.move.line"].sudo().search_count([]),
+            "events": self.env["wd.api.core.webhook.event"].sudo().search_count([]),
+            "deliveries": self.env["wd.api.core.webhook.delivery"].sudo().search_count([]),
+            "orders": sum(self.env[model].sudo().search_count([]) for model in (
+                "wd.order.inbound", "wd.order.outbound", "wd.order.transfer", "wd.order.stocktake",
+            )),
+        }
+        self.assertEqual(after, before)
 
     def test_partner_scope_reuse_supports_multiple_projects(self):
         """使用同一 Core API User/Token 对第二个已授权 Project 完成 Scope 匹配。"""
         response = self._request_endpoint("WH01", self.partner_token, self.second_project.wd_code)
-        self.assertEqual(response.status_code, 501, response.text)
-        self.assertEqual(response.json()["error"]["code"], "NOT_IMPLEMENTED")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["data"]["project_code"], self.second_project.wd_code)
 
     def test_customer_project_scope_is_single_but_partner_can_have_multiple(self):
         """拒绝 Customer 多 Project Scope 配置且阻断遗留多 Scope Customer 请求。"""
@@ -179,9 +577,9 @@ class TestWpiFoundation(HttpCase):
             )
 
     def test_revoked_partner_project_scope_is_rejected_immediately(self):
-        """撤销已用 Project Scope 后，紧接的真实 HTTP 请求立即被 Core 拒绝。"""
+        """撤销已用 Project Scope 后，紧接的真实 HTTP 查询立即被 Core 拒绝。"""
         before = self._request_endpoint("WH01", self.partner_token, self.project.wd_code)
-        self.assertEqual(before.status_code, 501, before.text)
+        self.assertEqual(before.status_code, 200, before.text)
         try:
             self.scope.sudo().write({"active": False})
             denied = self._request_endpoint("WH01", self.partner_token, self.project.wd_code)
@@ -190,7 +588,7 @@ class TestWpiFoundation(HttpCase):
         finally:
             self.scope.sudo().write({"active": True})
         restored = self._request_endpoint("WH01", self.partner_token, self.project.wd_code)
-        self.assertEqual(restored.status_code, 501, restored.text)
+        self.assertEqual(restored.status_code, 200, restored.text)
 
     def test_execution_user_acl_and_company_record_rule_are_applied(self):
         """WPI 复用 Core Execution User；订单 ACL 生效且公司 Record Rule 隔离数据。"""

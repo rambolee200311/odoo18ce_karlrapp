@@ -5,14 +5,14 @@
 | 项目 | 内容 |
 |---|---|
 | 项目基线 | [SRS v1.0.0 Frozen](../requirement/SRS_Warehouse_Partner_Integration_v1.0.0_Frozen.md)、[TDD v1.0 Frozen](TDD_Warehouse_Partner_Integration_v1.0_Frozen.md)、[Warehouse Partner API Contract v1.0 Frozen](WAREHOUSE_PARTNER_API_CONTRACT_v1.0_Frozen.md)、[Implementation Plan v1.0 Frozen](IMPLEMENTATION_PLAN_Warehouse_Partner_Integration_v1.0_Frozen.md) |
-| 状态 | **Draft — 提交评审** |
+| 状态 | **Frozen — 实施完成，提交验收** |
 | 前置工作包 | [WPI-CC-01 — Closed](WPI-CC-01.md) |
 | 前置模块版本 | `wd_warehouse_partner_integration 18.0.1.0.4` |
 | 目标模块 | `wd_warehouse_partner_integration` |
 | 范围 | WH01 Inventory List、WH02 Single Inventory、WH04 Single Order 的只读业务处理 |
 | 不在本包 | WH03 增量同步、WH05–WH08 Fact、Webhook/HVR 业务闭环及 Developer Portal 发布 |
 
-> 本文件只细化已冻结 SRS、TDD、API Contract 和七 CC 计划中的 WPI-CC-02 范围，供评审。评审通过前不开始实施；不重开业务基线或改变外部协议。
+> 本文件按 2026-12-04 评审通过结论冻结为 CC-02 执行基线；实现和验收证据记录于本文件、ATR 与 IHR。不重开业务基线或改变外部协议。
 
 ## 1. 目标
 
@@ -64,6 +64,19 @@
 - 对查询前后的业务记录与库存快照作断言；保存运行命令、测试数、失败/错误计数及日志路径到 ATR。
 - Customer IN01–IN06 和六个标准 Webhook 沿用既有回归证据；若共享查询服务改动触及既有 Customer 行为，只运行与改动直接相关的 Customer 定向回归，不重复完整历史套件。
 
+### 4.2 本次实施验收结果
+
+| 验收范围 | 执行证据 | 结果 |
+|---|---|---|
+| WH01 HTTP 列表、过滤与游标 | 固定三条 Lot 库存记录、`page_size=1` 连续读取三页；断言排序、键唯一、三条均被读取、数量一致；另验证过滤、游标签名及页大小条件绑定 | **PASS** |
+| WH02 精确维度 | 真实 HTTP 覆盖 Lot/Package 精确命中，以及省略维度仅匹配 null、错误组合返回 `item:null` | **PASS** |
+| WH04 四类订单 | 真实 HTTP 分别查询入库、出库、移库、盘点；验证计划行和已有 Operation 摘要、越权 Project 不泄露 | **PASS** |
+| Execution User / 只读 | 缺少订单读取 ACL 时返回 `AUTH02`；读取前后比较订单、Operation、Quant 与 Event 数量 | **PASS** |
+| Customer 兼容 | 定向运行现有 Customer IN01–IN06 HTTP 行为测试，覆盖 IN06 重复读取及库存查询结果 | **PASS** |
+| 后续范围 | WH03、WH05–WH08 仍返回明确未实现响应；未创建通用模型或额外授权表 | **PASS** |
+
+WH04 的现有 `wd.order.operation` 没有外部 `operator_code` 字段；服务只在记录提供该值时输出，否则为 `null`，不将内部 Odoo `user_id` 冒充合作仓操作员。对于没有保存实际明细快照的非 Picking 节点，`details` 为空，不从计划行推造事实。现有盘点明细只保存实盘数量，没有独立计划量，`planned_quantity` 保持 `null`，不把实盘值改称计划量。上述序列化遵循现有可证实数据，不扩展订单模型。
+
 ## 5. 排除范围
 
 - WH03 订单列表、Change Journal、Cursor、并发及过期恢复由 WPI-CC-03 实施。
@@ -79,13 +92,15 @@
 3. Execution User ACL 与 Record Rule 在真实 ORM 请求上下文中生效；Customer IN01–IN06 与标准 Webhook 兼容证据完整。
 4. 更新 CC-02 实施记录、ATR、IHR、PROJECT_CONTEXT.md，并提交评审；未完成项须分别标记，不得以文件存在或未运行结果记 PASS。
 
+本次提交：WPI addon `18.0.1.0.5` 已在隔离验收库和 `odoo18ce_api` 完成 CLI 升级；WPI HTTP 集成测试 16 项与 Customer IN06 相关 HTTP 回归 1 项均为 **0 failed、0 error**。日志、命令、升级检查和限制见 [ATR-WPI-CC-02](../implementation/ATR-WPI-CC-02.md) 及 [IHR-WPI-CC-02](../implementation/IHR-WPI-CC-02.md)。当前为提交验收状态，等待评审后关闭。
+
 ## 7. 评审状态
 
 | 评审项 | 状态 |
 |---|---|
-| SRS/TDD/API Contract/Implementation Plan 一致性 | 待评审 |
-| CC-02 范围与验收标准 | 待评审 |
-| 开始实施授权 | 未授权；评审通过后另行开始 |
+| SRS/TDD/API Contract/Implementation Plan 一致性 | **已评审通过；保持冻结** |
+| CC-02 范围与验收标准 | **已评审通过；保持冻结** |
+| 开始实施授权 | **已授权并完成实施** |
 | 完整业务 HVR | 不属于本 CC；安排在 CC-07 |
 
 ## 8. 版本记录
@@ -93,3 +108,4 @@
 | 版本 | 日期 | 状态 | 说明 |
 |---|---|---|---|
 | v0.1 | 2026-12-04 | **Draft — 提交评审** | 按冻结七 CC 计划起草 WH01/WH02/WH04 只读业务查询范围及行为验收；不修改代码，不启动实施或 HVR。 |
+| v1.0 | 2026-12-04 | **Frozen — 实施完成，提交验收** | 按评审通过结论冻结执行范围；完成 WH01/WH02/WH04 和定向测试，未实现 WH03、Fact、完整 HVR 或后续 CC。 |

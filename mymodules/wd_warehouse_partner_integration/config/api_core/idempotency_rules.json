@@ -1,0 +1,8 @@
+{
+  "schema_version": "1",
+  "endpoints": {
+    "WH01": {"inbound": {"mode": "repeatable", "retry_failed": true}},
+    "WH02": {"inbound": {"mode": "repeatable", "retry_failed": true}},
+    "WH04": {"inbound": {"mode": "repeatable", "retry_failed": true}}
+  }
+}
