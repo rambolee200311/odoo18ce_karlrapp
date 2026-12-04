@@ -11,6 +11,7 @@
 | 模块 | `wd_warehouse_partner_integration 18.0.1.0.3` |
 | 验收日期 | 2026-12-04 |
 | 完整 HVR | 未执行 |
+| 实施交接 | [IHR-WPI-CC-01](./IHR-WPI-CC-01.md) |
 
 ## 1. 实施范围与结果
 
